@@ -615,3 +615,64 @@ class ReleaseZipTest(unittest.TestCase):
         app = {p.relative_to(REPO).as_posix() for d in ("atelier", "web") for p in (REPO / d).rglob("*")
                if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"}
         self.assertEqual(app - names, set())
+
+
+class CloseWatcherTests(unittest.TestCase):
+    def make(self, subs=0, jobs=(), krita=False, enabled=True):
+        from types import SimpleNamespace
+
+        from atelier.closewatch import CloseWatcher
+        self.now = 0.0
+        self.quit = []
+        app = SimpleNamespace(
+            settings=SimpleNamespace(current=SimpleNamespace(quit_when_closed=enabled)),
+            bus=SimpleNamespace(subscriber_count=subs),
+            jobs=SimpleNamespace(active=lambda: list(jobs)),
+            downloads=SimpleNamespace(list=lambda: []),
+            krita=SimpleNamespace(running=lambda: krita),
+            stop_comfy_on_exit=False,
+            request_shutdown=lambda: self.quit.append(True))
+        return app, CloseWatcher(app, clock=lambda: self.now)
+
+    def test_quits_after_last_window_closes(self):
+        app, w = self.make(subs=1)
+        self.assertFalse(w.tick())
+        app.bus.subscriber_count = 0
+        self.assertFalse(w.tick())
+        self.now = 10
+        self.assertFalse(w.tick())          # a reload reconnects well within the grace period
+        self.now = 25
+        self.assertTrue(w.tick())
+        self.assertEqual(self.quit, [True])
+        self.assertTrue(app.stop_comfy_on_exit)
+
+    def test_reload_resets_the_timer(self):
+        app, w = self.make(subs=1)
+        w.tick()
+        app.bus.subscriber_count = 0
+        w.tick()
+        self.now = 15
+        app.bus.subscriber_count = 1
+        w.tick()
+        app.bus.subscriber_count = 0
+        self.now = 30
+        self.assertFalse(w.tick())
+        self.assertEqual(self.quit, [])
+
+    def test_waits_while_busy_and_never_without_a_window_or_setting(self):
+        app, w = self.make(subs=1, krita=True)
+        w.tick()
+        app.bus.subscriber_count = 0
+        w.tick()
+        self.now = 100
+        self.assertFalse(w.tick())          # Krita still needs ComfyUI
+        app.krita.running = lambda: False
+        self.assertTrue(w.tick())
+        _, never_opened = self.make(subs=0)
+        self.now = 1000
+        self.assertFalse(never_opened.tick())
+        app2, off = self.make(subs=1, enabled=False)
+        off.tick()
+        app2.bus.subscriber_count = 0
+        self.now = 5000
+        self.assertFalse(off.tick())
