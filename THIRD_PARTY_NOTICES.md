@@ -27,4 +27,6 @@ Atelier doesn't include any of these. It talks to them, or downloads them only w
 - **WD EVA02-Large Tagger v3** by SmilingWolf (Apache-2.0), downloaded from Hugging Face for "Image to prompt".
 - **timm** (Apache-2.0) and **PyTorch** (BSD-style), installed into ComfyUI's Python for the tagger.
 - **Qwen3.5 models** (Apache-2.0), Comfy-Org repacks downloaded from Hugging Face.
+- **Wan 2.2 and Wan 2.1 video models** (Apache-2.0) by Alibaba's Wan team, Comfy-Org repacks downloaded from Hugging Face, and the **LightX2V** 4-step LoRAs (Apache-2.0).
+- **AnimeGen I2V** (Apache-2.0, copyright 2026 AIdeaLab, Inc.), downloaded from Hugging Face (aidealab/AnimeGen-I2V) when you set up Wan 2.2 14B Anime.
 - **Models from Civitai or Hugging Face.** Each model has its own license and usage terms, set by its creator. You're responsible for following them.

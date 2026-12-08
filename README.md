@@ -93,6 +93,9 @@ The **Video** page (with *Text to video* and *Image to video* tabs) makes short 
 
 - Choose **Wan 2.2 5B** (one model for both pages, about 17 GB) or **Wan 2.2 14B** (best quality, separate text and image models). The first time, **Download** fetches the exact files from Comfy-Org's official repacks.
 - With the 14B, **Fast mode** uses 4-step LoRAs, so a 5-second clip takes about a minute on a fast GPU.
+- **Wan 2.2 14B Anime** (*Image to video*, about 66 GB) is [AnimeGen I2V](https://huggingface.co/aidealab/AnimeGen-I2V) by AIdeaLab (Apache-2.0), the 14B retrained for anime motion and line art. It's loaded in fp8 to fit in VRAM.
+- **LoRAs**: add any Wan 2.2 LoRA from the Library for a style, character or kind of motion. 14B LoRAs usually come as a *High noise* and a *Low noise* file; Atelier puts each on the right part of the model, and adding one adds its partner. For anime with the regular models, try the [Anime Style I2V](https://civitai.com/models/2222779) or [T2V](https://civitai.com/models/2200950) LoRAs.
+- **Manage video models** shows which video files are on your PC and lets you delete them.
 - Describe the subject, the motion and the camera in full sentences, or write a short idea and press **Improve**. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
 - Clips are saved in `<ComfyUI>\output\atelier\video\<date>\`.
 
@@ -116,6 +119,7 @@ Drop or paste a picture (or use **Image to prompt** on any Gallery image) and pr
 - Downloads resume after interruptions and are verified against their published SHA-256. Duplicates are caught before and after downloading.
 - **Use models from other apps** finds model folders from Automatic1111, Forge, Stability Matrix, SwarmUI, Fooocus or another ComfyUI and links them, without copying, through ComfyUI's `extra_model_paths.yaml` (so ComfyUI and Krita see them too).
 - Civitai versions in **Early Access** are marked; they need unlocking on Civitai before they can be downloaded.
+- **Atelier's downloads** lists the models Atelier fetched for its own features (video, Image to prompt, Krita support models), grouped by feature with their sizes, so you can tick and delete the ones you don't use. Files shared by two features say so.
 - **Duplicates** lists identical files, with *Delete this copy* buttons. Everything you delete goes to the Recycle Bin.
 
 ## Gallery

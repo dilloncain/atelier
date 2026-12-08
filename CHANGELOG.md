@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 — 2026-12-08
+
+### New
+- **LoRAs for video.** The Video page has a LoRAs list like Create's, for any Wan 2.2 LoRA in your Library: styles, characters, kinds of motion. Wan 2.2 14B LoRAs come as a High noise and a Low noise file; Atelier puts each on the right part of the model, and adding one half adds its partner. Trigger words are one click away. For anime, the page points to anime-style Wan 2.2 LoRAs on Civitai.
+- **Wan 2.2 14B Anime**: a one-click Image to video model, AIdeaLab's AnimeGen I2V (Apache-2.0), retrained on Japanese anime motion and line art. It's loaded in fp8 to fit in VRAM, and Atelier adds "Japanese anime style" to the prompt and "3d, cg, photo" to the negative for you. About 66 GB.
+- **Atelier's downloads** (Library, and *Manage video models* on the Video page): every model Atelier fetched for its own features, grouped by feature (each video model, Image to prompt, Krita), with sizes. Tick what you don't need and move it to the Recycle Bin. Files shared by two features, like Wan's text encoder, say so. Models you downloaded yourself aren't listed.
+
+Thanks to Sildar for both ideas.
+
 ## 1.3.9 — 2026-12-08
 
 ### New
