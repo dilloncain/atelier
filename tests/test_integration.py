@@ -6,6 +6,8 @@ import json
 import socket
 import time
 import unittest
+import urllib.error
+import urllib.parse
 import urllib.request
 
 from tests.helpers import Env, write_safetensors
@@ -339,6 +341,29 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(res["removed"], [item])
         st, after = self.env.get("/api/gallery?favorites=1")
         self.assertNotIn(item, [i["id"] for i in after["items"]])
+
+    def test_reused_file_name_is_never_served_from_cache(self):
+        import os
+        import urllib.request
+        st, gen = self.env.post("/api/generate", {"request": {"model": "wai-illustrious-SDXL.safetensors",
+                                                              "positive": "etag test", "steps": 2}})
+        self.wait_job(gen["jobs"][0]["id"])
+        st, g = wait_for(lambda: (lambda r: r if r[1]["total"] else None)(self.env.get("/api/gallery?q=etag")))
+        item = g["items"][0]["id"]
+        url = self.env.base + "/api/gallery/file?id=" + urllib.parse.quote(item)
+        with urllib.request.urlopen(url) as r:
+            etag, cache = r.headers["ETag"], r.headers["Cache-Control"]
+        self.assertIn("no-cache", cache)
+        req = urllib.request.Request(url, headers={"If-None-Match": etag})
+        with self.assertRaises(urllib.error.HTTPError) as cm:   # urllib reports 304 as an error
+            urllib.request.urlopen(req)
+        self.assertEqual(cm.exception.code, 304)
+        path = self.env.comfy_root / "output" / item     # same name, new picture
+        path.write_bytes(path.read_bytes() + b"\0")
+        os.utime(path, None)
+        with urllib.request.urlopen(req) as r:
+            self.assertEqual(r.status, 200)
+            self.assertNotEqual(r.headers["ETag"], etag)
 
 
 if __name__ == "__main__":
