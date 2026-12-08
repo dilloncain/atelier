@@ -249,15 +249,12 @@ details.block[open] > summary .chev { transform: rotate(90deg); }
 .linklike:hover { text-decoration: underline; }
 .block-head .badge.warn { margin-left: 6px; }
 .emb-list { max-height: 360px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-.emb-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
+.emb-row { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border-radius: 6px; }
 .emb-row:hover { background: #2e2e35; }
-.emb-item { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 8px 9px; border: 0; background: transparent; color: var(--paper); border-radius: 6px; font: inherit; text-align: left; cursor: pointer; }
-.emb-item:hover, .emb-item:focus-visible { background: #34343b; box-shadow: none; }
-.emb-item > svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
-.emb-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.emb-word { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.emb-from { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.emb-tags { display: flex; gap: 4px; flex: none; }
+.emb-word { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+.emb-add { flex: none; width: 30px; height: 28px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--paper); font: inherit; font-size: 17px; font-weight: 600; line-height: 1; cursor: pointer; }
+.emb-add:hover, .emb-add:focus-visible { border-color: var(--sap); color: #a8cc90; background: rgba(132, 176, 106, .12); }
+.emb-add.neg:hover, .emb-add.neg:focus-visible { border-color: var(--madder); color: #f0958b; background: rgba(224, 107, 95, .12); }
 .emb-row.mismatch .emb-word { color: #f0bd7a; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
