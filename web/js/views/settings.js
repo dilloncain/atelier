@@ -1,7 +1,7 @@
 // Settings: grouped, saved as you change them.
 import { h, icon, btn, clear, append } from "../dom.js";
 import { api } from "../api.js";
-import { store } from "../store.js";
+import { store, on } from "../store.js";
 import { toast, errorToast } from "../ui.js";
 import { openComfyFinder, openModelFinder } from "../locate.js";
 
@@ -44,7 +44,9 @@ const SECTIONS = [
 ];
 
 class SettingsView {
-  constructor(root) { this.root = root; }
+  constructor(root) { this.root = root; this.offs = []; }
+
+  unmount() { this.offs.forEach((f) => f()); }
 
   async init2() { try { this.data = await api.get("/api/settings"); this.render(); } catch (e) { errorToast(e); } }
 
@@ -53,6 +55,7 @@ class SettingsView {
     append(this.root, h("div", { class: "page" },
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Settings"), h("p", {}, "Changes save as you make them."))), this.body));
     try { this.data = await api.get("/api/settings"); this.render(); } catch (e) { errorToast(e); }
+    this.offs.push(on("update", (u) => { if (!u.restarting && !u.installing) this.renderUpdate(); }));
   }
 
   render() {
