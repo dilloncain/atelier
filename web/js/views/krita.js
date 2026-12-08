@@ -36,7 +36,7 @@ class KritaView {
     const st = this.st;
     clear(this.body);
     this.launchBtn.disabled = !st.exe;
-    if (st.running) append(this.body, h("div", { class: "panel panel-pad", style: { marginBottom: "16px", display: "flex", gap: "10px", alignItems: "center" } },
+    if (st.running) append(this.body, h("div", { class: "notice-bar" },
       icon("info"), h("span", {}, "Krita is open. Close it before applying fixes — it rewrites its settings when it exits.")));
     const list = h("div", { class: "checklist" });
     for (const c of st.checks) {
