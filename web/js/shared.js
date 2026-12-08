@@ -76,6 +76,13 @@ export async function copyText(text, what = "Copied") {
 }
 
 /** Open a gallery image on the Image to prompt page. */
+export function videoFromGallery(id, size = {}) {
+  const img = { ref: `${id} [output]`, preview: fileUrl(id), width: size.width || null, height: size.height || null };
+  store.pendingVideo = img;
+  if (location.hash.startsWith("#/i2v")) emit("video:load", img);
+  else location.hash = "#/i2v";
+}
+
 export function describeFromGallery(id, size = {}) {
   const img = { ref: `${id} [output]`, preview: fileUrl(id), width: size.width || null, height: size.height || null };
   store.pendingDescribe = img;

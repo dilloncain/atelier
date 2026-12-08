@@ -7,6 +7,8 @@ import { toast, popover, closePopover, confirmDialog, errorToast } from "./ui.js
 const VIEWS = {
   create: () => import("./views/create.js"),
   describe: () => import("./views/describe.js"),
+  t2v: () => import("./views/video.js"),
+  i2v: () => import("./views/video.js"),
   library: () => import("./views/library.js"),
   gallery: () => import("./views/gallery.js"),
   krita: () => import("./views/krita.js"),
@@ -14,7 +16,7 @@ const VIEWS = {
   settings: () => import("./views/settings.js"),
 };
 
-const TITLES = { create: "Create", describe: "Image to prompt", library: "Library", gallery: "Gallery", krita: "Krita", system: "System", settings: "Settings" };
+const TITLES = { create: "Create", t2v: "Text to video", i2v: "Image to video", describe: "Image to prompt", library: "Library", gallery: "Gallery", krita: "Krita", system: "System", settings: "Settings" };
 
 let current = null; // {name, view}
 
@@ -28,7 +30,7 @@ async function route() {
   const root = $("#view");
   clear(root);
   const mod = await VIEWS[viewName]();
-  const view = mod.mount(root, rest);
+  const view = mod.mount(root, rest, viewName);
   current = { name: viewName, view };
   document.title = `${TITLES[viewName] || viewName} · Atelier`;
 }
