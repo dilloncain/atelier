@@ -580,3 +580,18 @@ class UpdaterRollbackTest(unittest.TestCase):
             backup = up._apply(arc, "9.9.9")
             self.assertEqual((root / "a.py").read_text(), "new a")
             self.assertFalse((backup / "run_atelier.py").exists())  # unchanged files aren't touched
+
+
+class ReleaseZipTest(unittest.TestCase):
+    def test_release_includes_every_app_file(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("make_release", REPO / "tools" / "make_release.py")
+        mr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mr)
+        names = {p.relative_to(mr.ROOT).as_posix() for p in mr.files()}
+        for required in mr.REQUIRED:
+            self.assertIn(required, names)
+        self.assertFalse(any(n.startswith(("data/", "logs/", "tests/", "tools/", "dist/")) for n in names))
+        app = {p.relative_to(REPO).as_posix() for d in ("atelier", "web") for p in (REPO / d).rglob("*")
+               if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"}
+        self.assertEqual(app - names, set())
