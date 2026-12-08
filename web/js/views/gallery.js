@@ -1,0 +1,253 @@
+// Gallery: everything in ComfyUI's output folder, with favourites, boards and a lightbox.
+import { h, icon, iconBtn, btn, clear, debounce, fmtBytes, fmtAgo, stem, append } from "../dom.js";
+import { api, qs } from "../api.js";
+import { on } from "../store.js";
+import { toast, errorToast, menu, promptDialog, confirmDialog } from "../ui.js";
+import { thumbUrl, fileUrl, reuseSettings, useAsSource, openInKrita, setFavorite, deleteImages, reveal, copyText, describeFromGallery } from "../shared.js";
+
+const PAGE = 80;
+
+export function mount(root) { const v = new GalleryView(root); v.init(); return v; }
+
+class GalleryView {
+  constructor(root) {
+    this.root = root; this.items = []; this.total = 0; this.offset = 0; this.loading = false;
+    this.filter = { q: "", favorites: false, board: "", model: "" };
+    this.selecting = false; this.selected = new Set(); this.offs = []; this.boards = [];
+  }
+
+  async init() {
+    this.toolbar = h("div", { class: "gal-toolbar" });
+    this.grid = h("div", { class: "gal-grid" });
+    this.sentinel = h("div", { class: "sentinel" });
+    this.countEl = h("p", {});
+    append(this.root, h("div", { class: "page", style: { maxWidth: "1600px" } },
+      h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Gallery"), this.countEl),
+        h("div", { class: "actions" }, btn("Open output folder", () => api.post("/api/system/open", { target: "output" }).catch(errorToast), { ico: "folder-open" }))),
+      this.toolbar, this.grid, this.sentinel));
+    this.observer = new IntersectionObserver((e) => { if (e[0].isIntersecting) this.loadMore(); }, { rootMargin: "800px" });
+    this.observer.observe(this.sentinel);
+    this.offs.push(on("job_outputs", debounce(() => this.reload(), 600)));
+    this.offs.push(on("gallery_removed", (d) => { this.items = this.items.filter((i) => !d.ids.includes(i.id)); this.renderGrid(); }));
+    this.keys = (e) => this.lightboxKey(e);
+    document.addEventListener("keydown", this.keys);
+    await Promise.all([this.loadBoards(), this.loadModels()]);
+    this.renderToolbar();
+    this.reload();
+  }
+
+  unmount() { this.offs.forEach((f) => f()); this.observer.disconnect(); document.removeEventListener("keydown", this.keys); this.lb?.remove(); }
+
+  async loadBoards() { try { this.boards = (await api.get("/api/gallery/boards")).items; } catch { this.boards = []; } }
+  async loadModels() { try { this.models = (await api.get("/api/gallery/models")).items; } catch { this.models = []; } }
+
+  renderToolbar() {
+    const f = this.filter;
+    clear(this.toolbar);
+    const q = h("input", { type: "search", placeholder: "Search prompts, models, LoRAs…", value: f.q, oninput: debounce(() => { f.q = q.value; this.reload(); }, 250) });
+    const board = h("select", { "aria-label": "Board", onchange: () => { f.board = board.value; this.reload(); this.renderToolbar(); } },
+      h("option", { value: "" }, "All images"), this.boards.map((b) => h("option", { value: b.id, selected: f.board === b.id }, `${b.name} (${b.count ?? (b.items || []).length})`)));
+    const model = h("select", { "aria-label": "Model", onchange: () => { f.model = model.value; this.reload(); } },
+      h("option", { value: "" }, "Any model"), (this.models || []).map((m) => h("option", { value: m, selected: f.model === m }, stem(m))));
+    append(this.toolbar, q, board, model,
+      h("button", { type: "button", class: `chip ${f.favorites ? "on" : ""}`, onclick: () => { f.favorites = !f.favorites; this.reload(); this.renderToolbar(); } }, icon("star"), h("span", {}, "Favourites")),
+      h("div", { class: "grow" }),
+      f.board ? iconBtn("ellipsis", "Board options", (e) => menu(e.currentTarget, [
+        { label: "Rename board", icon: "pencil", run: () => this.renameBoard(f.board) },
+        { label: "Delete board", icon: "trash-2", run: () => this.deleteBoard(f.board) }], { align: "end" })) : null,
+      btn("New board", () => this.newBoard(), { cls: "small ghost", ico: "folder-plus" }),
+      this.selecting
+        ? h("div", { class: "row" }, h("span", { class: "muted num" }, `${this.selected.size} selected`),
+            btn("Favourite", () => this.bulk("fav"), { cls: "small", ico: "star", disabled: !this.selected.size }),
+            btn("Add to board", (e) => this.bulk("board", e.currentTarget), { cls: "small", ico: "folder-plus", disabled: !this.selected.size }),
+            f.board ? btn("Remove from board", () => this.bulk("unboard"), { cls: "small", disabled: !this.selected.size }) : null,
+            btn("Delete", () => this.bulk("delete"), { cls: "small danger", ico: "trash-2", disabled: !this.selected.size }),
+            btn("Done", () => { this.selecting = false; this.selected.clear(); this.renderToolbar(); this.renderGrid(); }, { cls: "small primary" }))
+        : btn("Select", () => { this.selecting = true; this.renderToolbar(); this.renderGrid(); }, { cls: "small", ico: "square-check" }));
+  }
+
+  async reload() { this.items = []; this.offset = 0; this.total = 0; this.done = false; clear(this.grid); await this.loadMore(); }
+
+  async loadMore() {
+    if (this.loading || this.done) return;
+    this.loading = true;
+    try {
+      const f = this.filter;
+      const r = await api.get("/api/gallery?" + qs({ offset: this.offset, limit: PAGE, q: f.q, favorites: f.favorites ? 1 : "", board: f.board, model: f.model }));
+      this.items.push(...r.items); this.total = r.total; this.offset += r.items.length;
+      this.done = r.items.length < PAGE;
+      this.appendTiles(r.items);
+      this.countEl.textContent = this.total ? `${this.total} image${this.total === 1 ? "" : "s"}` : "";
+      if (!this.items.length) this.grid.replaceWith(this.emptyEl()), this.grid = this.root.querySelector(".gal-grid") || this.grid;
+    } catch (e) { errorToast(e); } finally { this.loading = false; }
+  }
+
+  emptyEl() {
+    const f = this.filter;
+    const filtered = f.q || f.favorites || f.board || f.model;
+    const el = h("div", { class: "gal-grid" }, h("div", { class: "empty", style: { gridColumn: "1 / -1" } },
+      h("h2", {}, filtered ? "Nothing matches" : "No images yet"),
+      h("p", {}, filtered ? "Try clearing a filter." : "Images you make in Atelier, ComfyUI or Krita land here."),
+      filtered ? null : btn("Start creating", () => { location.hash = "#/create"; }, { cls: "primary", ico: "sparkles" })));
+    return el;
+  }
+
+  renderGrid() {
+    const fresh = h("div", { class: `gal-grid ${this.selecting ? "selecting" : ""}` });
+    this.grid.replaceWith(fresh); this.grid = fresh;
+    if (!this.items.length) { const e = this.emptyEl(); fresh.replaceWith(e); this.grid = e; return; }
+    this.appendTiles(this.items);
+  }
+
+  appendTiles(items) {
+    this.grid.classList.toggle("selecting", this.selecting);
+    for (const it of items) {
+      const tile = h("div", { class: `tile ${it.favorite ? "is-fav" : ""} ${this.selected.has(it.id) ? "selected" : ""}`, tabindex: "0", role: "button",
+        "aria-label": it.prompt || it.name, dataset: { id: it.id },
+        onclick: (e) => this.tileClick(it, tile, e),
+        onkeydown: (e) => { if (e.key === "Enter") this.tileClick(it, tile, e); },
+        oncontextmenu: (e) => { e.preventDefault(); this.tileMenu(it, tile); } },
+        h("img", { src: thumbUrl(it.id, 384), alt: "", loading: "lazy", decoding: "async" }),
+        h("span", { class: "fav" }, icon("star")),
+        h("span", { class: "check" }, icon("check")));
+      append(this.grid, tile);
+    }
+  }
+
+  tileClick(it, tile, e) {
+    if (this.selecting || e.shiftKey || e.ctrlKey) {
+      if (!this.selecting) { this.selecting = true; this.renderToolbar(); this.grid.classList.add("selecting"); }
+      this.selected.has(it.id) ? this.selected.delete(it.id) : this.selected.add(it.id);
+      tile.classList.toggle("selected", this.selected.has(it.id));
+      this.renderToolbar();
+      return;
+    }
+    this.openLightbox(this.items.indexOf(it));
+  }
+
+  tileMenu(it, tile) {
+    menu(tile, [
+      { label: it.favorite ? "Unfavourite" : "Favourite", icon: "star", run: async () => { it.favorite = !it.favorite; await setFavorite([it.id], it.favorite); tile.classList.toggle("is-fav", it.favorite); } },
+      { label: "Reuse settings", icon: "rotate-ccw", run: () => reuseSettings(it.id) },
+      { label: "Image to image", icon: "image", run: () => useAsSource(it.id, "img2img") },
+      { label: "Upscale", icon: "maximize-2", run: () => useAsSource(it.id, "upscale") },
+      { label: "Open in Krita", icon: "brush", run: () => openInKrita(it.id) },
+      { label: "Image to prompt", icon: "scan-search", run: () => describeFromGallery(it.id, it) },
+      { label: "Show in folder", icon: "folder-open", run: () => reveal(it.id) },
+      "-",
+      { label: "Delete", icon: "trash-2", run: async () => { await deleteImages([it.id]); } },
+    ]);
+  }
+
+  async bulk(action, anchor) {
+    const ids = [...this.selected];
+    if (!ids.length) return;
+    try {
+      if (action === "fav") { await setFavorite(ids, true); this.items.forEach((i) => { if (this.selected.has(i.id)) i.favorite = true; }); toast(`Favourited ${ids.length}`, "success"); }
+      else if (action === "delete") { const removed = await deleteImages(ids); if (removed) this.selected.clear(); }
+      else if (action === "unboard") { await api.post(`/api/gallery/boards/${this.filter.board}`, { remove: ids }); this.selected.clear(); this.reload(); await this.loadBoards(); }
+      else if (action === "board") {
+        return menu(anchor, [...this.boards.map((b) => ({ label: b.name, icon: "folder", run: async () => {
+          await api.post(`/api/gallery/boards/${b.id}`, { add: ids }); toast(`Added ${ids.length} to ${b.name}`, "success"); await this.loadBoards(); this.renderToolbar(); } })),
+          "-", { label: "New board…", icon: "folder-plus", run: async () => { const b = await this.newBoard(); if (b) { await api.post(`/api/gallery/boards/${b.id}`, { add: ids }); await this.loadBoards(); this.renderToolbar(); toast(`Added ${ids.length} to ${b.name}`, "success"); } } }]);
+      }
+      this.renderToolbar(); this.renderGrid();
+    } catch (e) { errorToast(e); }
+  }
+
+  async newBoard() {
+    const name = await promptDialog("New board", { label: "Name", placeholder: "e.g. Keepers, Concepts, Wallpapers", confirm: "Create board" });
+    if (!name) return null;
+    try { const b = await api.post("/api/gallery/boards", { name }); await this.loadBoards(); this.renderToolbar(); return b; } catch (e) { errorToast(e); return null; }
+  }
+
+  async renameBoard(id) {
+    const b = this.boards.find((x) => x.id === id);
+    const name = await promptDialog("Rename board", { label: "Name", value: b?.name || "" });
+    if (!name) return;
+    await api.post(`/api/gallery/boards/${id}`, { name }).catch(errorToast); await this.loadBoards(); this.renderToolbar();
+  }
+
+  async deleteBoard(id) {
+    const b = this.boards.find((x) => x.id === id);
+    if (!await confirmDialog(`Delete board “${b?.name}”?`, "The images stay in your gallery — only the board goes.", { confirm: "Delete board", danger: true })) return;
+    await api.post(`/api/gallery/boards/${id}`, { delete: true }).catch(errorToast);
+    this.filter.board = ""; await this.loadBoards(); this.renderToolbar(); this.reload();
+  }
+
+  // ---------- lightbox ----------
+  async openLightbox(index) {
+    if (index < 0 || index >= this.items.length) return;
+    this.lbIndex = index;
+    const it = this.items[index];
+    this.lb?.remove();
+    const side = h("aside", { class: "lb-side" }, h("p", { class: "muted" }, "Loading…"));
+    const img = h("img", { src: fileUrl(it.id), alt: it.prompt || it.name });
+    this.lb = h("div", { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Image viewer" },
+      h("div", { class: "lb-stage", onclick: (e) => { if (e.target === e.currentTarget) this.closeLightbox(); } }, img,
+        index > 0 ? iconBtn("chevron-left", "Previous", () => this.openLightbox(index - 1), "lb-nav prev") : null,
+        index < this.items.length - 1 ? iconBtn("chevron-right", "Next", () => this.openLightbox(index + 1), "lb-nav next") : null),
+      side);
+    append(document.body, this.lb);
+    if (index >= this.items.length - 6) this.loadMore();
+    try { this.renderSide(side, it, await api.get(`/api/gallery/details?id=${encodeURIComponent(it.id)}`)); }
+    catch (e) { append(clear(side), h("p", { class: "muted" }, e.message)); }
+  }
+
+  closeLightbox() { this.lb?.remove(); this.lb = null; }
+
+  lightboxKey(e) {
+    if (!this.lb || document.querySelector("dialog[open]")) return;
+    if (e.key === "Escape") this.closeLightbox();
+    else if (e.key === "ArrowLeft") this.openLightbox(this.lbIndex - 1);
+    else if (e.key === "ArrowRight") this.openLightbox(this.lbIndex + 1);
+    else if (e.key.toLowerCase() === "f") this.lb.querySelector("[data-fav]")?.click();
+  }
+
+  renderSide(side, it, d) {
+    clear(side);
+    const info = d.info || {};
+    const fav = iconBtn("star", "Favourite (F)", async () => { it.favorite = !it.favorite; await setFavorite([it.id], it.favorite); fav.classList.toggle("on", it.favorite);
+      this.grid.querySelector(`[data-id="${CSS.escape(it.id)}"]`)?.classList.toggle("is-fav", it.favorite); }, it.favorite ? "on" : "");
+    fav.dataset.fav = "1";
+    const close = () => this.closeLightbox();
+    append(side, 
+      h("div", { class: "row" }, fav, h("div", { class: "grow", style: { minWidth: 0 } },
+        h("div", { style: { fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: d.id }, d.name),
+        h("div", { class: "muted num", style: { fontSize: "12.5px" } }, `${d.width || "?"} × ${d.height || "?"} · ${fmtBytes(d.size)} · ${fmtAgo(d.mtime)}`)),
+        iconBtn("x", "Close (Esc)", close)),
+      h("div", { class: "lb-actions" },
+        info.source ? btn("Reuse settings", () => { close(); reuseSettings(it.id); }, { cls: "small primary", ico: "rotate-ccw" }) : null,
+        btn("Image to image", () => { close(); useAsSource(it.id, "img2img"); }, { cls: "small", ico: "image" }),
+        btn("Upscale", () => { close(); useAsSource(it.id, "upscale"); }, { cls: "small", ico: "maximize-2" }),
+        btn("Krita", () => openInKrita(it.id), { cls: "small", ico: "brush" }),
+        btn("Image to prompt", () => { close(); describeFromGallery(it.id, d); }, { cls: "small", ico: "scan-search" }),
+        iconBtn("download", "Download", () => { const a = h("a", { href: fileUrl(it.id) + "&download=1", download: d.name }); append(document.body, a); a.click(); a.remove(); }),
+        iconBtn("folder-open", "Show in folder", () => reveal(it.id)),
+        iconBtn("trash-2", "Delete", async () => { const r = await deleteImages([it.id]); if (r) { const i = this.lbIndex; this.items.splice(i, 1); this.renderGrid(); this.items.length ? this.openLightbox(Math.min(i, this.items.length - 1)) : close(); } })),
+      info.positive ? metaBlock("Prompt", info.positive) : null,
+      info.negative ? metaBlock("Negative", info.negative) : null,
+      h("dl", { class: "meta-grid" },
+        kv("Model", info.model ? stem(info.model) : null),
+        kv("LoRAs", (info.loras || []).map((l) => `${stem(l.name)} ${l.strength ?? ""}`).join(", ") || null),
+        kv("Seed", info.seed), kv("Steps", info.steps), kv("CFG", info.cfg),
+        kv("Sampler", [info.sampler, info.scheduler].filter(Boolean).join(" / ") || null),
+        kv("Made with", { atelier: "Atelier", comfyui: "ComfyUI", a1111: "A1111-style" }[info.source] || (info.source ? info.source : "No metadata")),
+        kv("Boards", d.boards?.length ? d.boards.map((id) => this.boards.find((b) => b.id === id)?.name || id).join(", ") : null)),
+      this.boards.length ? h("div", { class: "row wrap", style: { gap: "5px" } }, this.boards.map((b) => {
+        const inB = (d.boards || []).includes(b.id);
+        return h("button", { type: "button", class: `chip ${inB ? "on" : ""}`, onclick: async (e) => {
+          await api.post(`/api/gallery/boards/${b.id}`, inB ? { remove: [it.id] } : { add: [it.id] });
+          d.boards = inB ? d.boards.filter((x) => x !== b.id) : [...(d.boards || []), b.id];
+          await this.loadBoards(); this.renderSide(side, it, d);
+        } }, icon("folder"), h("span", {}, b.name));
+      })) : null);
+  }
+}
+
+function metaBlock(label, text) {
+  return h("div", { class: "meta-block" }, h("div", { class: "label" }, label, iconBtn("copy", `Copy ${label.toLowerCase()}`, () => copyText(text, "Copied"), "small")),
+    h("div", { class: "value" }, text));
+}
+
+function kv(k, v) { return v === null || v === undefined || v === "" ? null : [h("dt", {}, k), h("dd", {}, String(v))]; }
