@@ -89,3 +89,17 @@ export function describeFromGallery(id, size = {}) {
   if (location.hash.startsWith("#/describe")) emit("describe:load", img);
   else location.hash = "#/describe";
 }
+
+/** Rewrite a short idea into a fuller prompt with the local Qwen3.5 model. Returns the new text or null. */
+export async function improvePrompt(prompt, target, image = null, button = null) {
+  if (!prompt.trim()) { toast("Write a short idea first, then press Improve.", "info"); return null; }
+  if (button) { button.disabled = true; button.classList.add("busy"); }
+  try {
+    const r = await api.post("/api/describe/enhance", { prompt, target, image });
+    return r.prompt;
+  } catch (e) {
+    if (e.code === "setup") toast(e.message, "info", { action: { label: "Open Image to prompt", run: () => { location.hash = "#/describe"; } } });
+    else errorToast(e);
+    return null;
+  } finally { if (button) { button.disabled = false; button.classList.remove("busy"); } }
+}
