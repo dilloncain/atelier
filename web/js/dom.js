@@ -39,6 +39,8 @@ export function icon(name, cls = "") {
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
+  // A default size, so an icon never fills its container where no CSS sizes it.
+  svg.setAttribute("width", "18"); svg.setAttribute("height", "18");
   if (cls) svg.setAttribute("class", cls);
   svg.innerHTML = ICONS[name] || ICONS["circle-alert"];
   return svg;
