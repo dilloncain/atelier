@@ -211,7 +211,8 @@ class Router:
                 return route.handler, match.groupdict(), route.max_body
         if path_matched:
             raise ApiError(405, f"{method} is not allowed here")
-        raise ApiError(404, f"No API route for {path}")
+        raise ApiError(404, "Atelier's files were updated while it was running. Restart it: run Stop Atelier, then Atelier.",
+                       code="restart_needed", detail={"path": path})
 
     def routes(self) -> list[tuple[str, str]]:
         return [(r.method, r.regex.pattern) for r in self._routes]
