@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2 — 2026-12-08
+
+### Fixed
+- **Safer in-app updates.** Only files that actually change are replaced, and read-only files are handled. If any file can't be replaced, the ones already replaced are restored, so an update never leaves a half-updated install.
+- Settings → Updates refreshes by itself when a check finds a new version.
+
 ## 1.3.1 — 2026-12-08
 
 ### New
