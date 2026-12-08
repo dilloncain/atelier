@@ -16,8 +16,13 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_DIRS = {"data", "logs", "tests", "tools", "dist", "__pycache__", ".git", ".github", ".pytest_cache",
-             ".ruff_cache", "ComfyUI_windows_portable", "_deploy"}
+# Folders left out only at the top level (atelier/data and atelier/tools are part of the app).
+TOP_SKIP = {"data", "logs", "tests", "tools", "dist", ".git", ".github", ".pytest_cache", ".ruff_cache",
+            "ComfyUI_windows_portable", "_deploy", "_to_delete"}
+ANY_SKIP = {"__pycache__"}
+# The app can't start without these, so a release that lacks one is refused.
+REQUIRED = ["run_atelier.py", "atelier/__init__.py", "atelier/data/krita_requirements.json",
+            "atelier/tools/tagworker.py", "atelier/tools/thumbworker.py", "web/index.html", "scripts/setup.ps1"]
 SKIP_FILES = {"HANDOFF.md", ".gitignore", ".gitattributes"}
 
 
@@ -33,7 +38,7 @@ def files() -> list[Path]:
     out = []
     for p in sorted(ROOT.rglob("*")):
         rel = p.relative_to(ROOT)
-        if p.is_dir() or any(part in SKIP_DIRS for part in rel.parts) or rel.name in SKIP_FILES:
+        if p.is_dir() or rel.parts[0] in TOP_SKIP or any(part in ANY_SKIP for part in rel.parts) or rel.name in SKIP_FILES:
             continue
         if p.suffix in (".pyc", ".pyo"):
             continue
@@ -43,6 +48,14 @@ def files() -> list[Path]:
 
 def main() -> None:
     v = version()
+    names = {p.relative_to(ROOT).as_posix() for p in files()}
+    missing = [r for r in REQUIRED if r not in names]
+    if missing:
+        sys.exit("refusing to build: missing " + ", ".join(missing))
+    app_files = {p.relative_to(ROOT).as_posix() for d in ("atelier", "web") for p in (ROOT / d).rglob("*")
+                 if p.is_file() and "__pycache__" not in p.parts and p.suffix not in (".pyc", ".pyo")}
+    if app_files - names:
+        sys.exit("refusing to build: would leave out " + ", ".join(sorted(app_files - names)))
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     zpath = dist / f"Atelier-{v}.zip"
