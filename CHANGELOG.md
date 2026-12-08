@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 — 2026-12-08
+
+### New
+- **Text to video** and **Image to video** pages, powered by Wan 2.2 and ComfyUI's own video nodes.
+  - *Wan 2.2 5B*: one model for both modes, 1280×704 at 24 fps, about 17 GB to download.
+  - *Wan 2.2 14B*: the best quality and motion, 832×480 or 720p at 16 fps. *Fast mode* uses the LightX2V 4-step LoRAs, so a clip takes about a minute.
+  - One-click download of the exact files from Comfy-Org's official repacks, with progress.
+  - Pick a size and length (2–10 s), or match the starting image's shape. Clips play right away and can be saved, reused or recycled. They're stored in ComfyUI's `output\atelier\video` folder.
+  - *Image to video* is in the Gallery menu, the image viewer and Create's results too.
+- **Identify finds more models.** When Civitai doesn't know a file, Atelier asks CivArchive, which also covers Tensor.Art, Hugging Face and models that were deleted from Civitai. The badge and link show where the match came from.
+
+### Fixed
+- The Update badge now also appears while Atelier is open, not only after a reload.
+
 ## 1.2.1 — 2026-12-08
 
 ### New

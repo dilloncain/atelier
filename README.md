@@ -80,6 +80,15 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 
 Every image Atelier makes carries its full settings inside the PNG. *Reuse settings* also reads images made in ComfyUI and A1111-style tools.
 
+## Text to video and Image to video
+
+These pages make short clips with **Wan 2.2**, using ComfyUI's built-in video nodes.
+
+- Choose **Wan 2.2 5B** (one model for both pages, about 17 GB) or **Wan 2.2 14B** (best quality, separate text and image models). The first time, **Download** fetches the exact files from Comfy-Org's official repacks.
+- With the 14B, **Fast mode** uses 4-step LoRAs, so a 5-second clip takes about a minute on a fast GPU.
+- Describe the subject, the motion and the camera in full sentences. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
+- Clips are saved in `<ComfyUI>\output\atelier\video\<date>\`.
+
 ## Image to prompt
 
 Drop or paste a picture (or use **Image to prompt** on any Gallery image) and press **Read prompt**.
@@ -91,7 +100,7 @@ Drop or paste a picture (or use **Image to prompt** on any Gallery image) and pr
 ## Library
 
 - Lists every model folder ComfyUI uses.
-- **Identify** hashes a file and looks up its exact match on Civitai. This fetches the real name, base model, trigger words and a preview.
+- **Identify** hashes a file and looks up its exact match on Civitai, then on CivArchive (which also covers Tensor.Art, Hugging Face and models deleted from Civitai). It fetches the real name, base model, trigger words and a preview.
 - **Find on Civitai** searches and downloads. Files you already have show *In library*.
 - **Paste a link** accepts:
   - a Civitai model link,
