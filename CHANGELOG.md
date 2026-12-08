@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — 2026-12-08
+
+### New
+- **Embeddings are easy to use.** Create has an Embeddings button in the prompt toolbar that lists your embeddings. Click one to add `embedding:name` to the prompt, or to the negative prompt for negative embeddings like EasyNegative. Typing `emb…` in a prompt suggests them too. In the Library, each embedding has *Add to prompt* or *Add to negative*.
+
 ## 1.2.0 — 2026-12-08
 
 ### New

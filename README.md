@@ -1,7 +1,5 @@
 # Atelier
 
-**An all-in-one studio for ComfyUI on Windows.** *Made by dcain.*
-
 ![Atelier's Create page](docs/create.jpg)
 
 Atelier is an all-in-one studio for ComfyUI on Windows. It:
@@ -74,6 +72,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
   - Inline random choices: `{red|blue}`, `{2$$a|b|c}`, `{1-3$$a|b|c|d}`, and weighted `{3::often|1::rarely}`.
   - The **×** in the corner of each prompt box clears it (with Undo).
   - *Quality tags* and *Standard negative* add each model's recommended prefix and negative. Switch them off to write your own.
+- **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions). Click one to add it as `embedding:name`; negative ones like EasyNegative go into the negative prompt. You can also type `emb…` for suggestions, or use *Add to prompt* in the Library.
 - **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here.
 - **Hi-res fix**: renders, then upscales and refines, using an upscale model or a fast latent upscale.
 - **Compare grid**: tries several values of CFG, steps, sampler, LoRA strength and more side by side, all with the same seed.
@@ -176,6 +175,6 @@ Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is 
 
 ## License
 
-Atelier is released under the [MIT License](LICENSE), © 2026 dcain.
+Atelier is released under the [MIT License](LICENSE).
 
 Icons are from [Lucide](https://lucide.dev) (ISC). The fonts are Zen Kaku Gothic New and Shippori Mincho (SIL OFL); see `web/fonts/LICENSES.txt`. ComfyUI, the Krita plugin, the tagger and any models you download keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Atelier isn't affiliated with ComfyUI, Krita, Civitai or Hugging Face.
