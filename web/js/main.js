@@ -24,7 +24,7 @@ async function route() {
   const hash = location.hash.replace(/^#\/?/, "");
   const [name, ...rest] = hash.split("/");
   const viewName = VIEWS[name] ? name : "create";
-  $$("[data-route]").forEach((a) => a.dataset.route === viewName ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  $$("[data-route]").forEach((a) => a.dataset.route.split(" ").includes(viewName) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   if (current && current.name === viewName) { current.view.route?.(rest); return; }
   current?.view.unmount?.();
   const root = $("#view");
