@@ -223,3 +223,62 @@ class CivitaiClient:
         model = self.model(int(version["model_id"]))
         model["selected_version"] = version["id"]
         return model
+
+
+CIVARCHIVE = "https://civarchive.com"
+PLATFORM_LABELS = {"civitai": "Civitai", "tensorart": "Tensor.Art", "tensorhub": "TensorHub",
+                   "huggingface": "Hugging Face", "seaart": "SeaArt", "liblib": "LiblibAI", "shakker": "Shakker"}
+
+
+def civarchive_by_hash(sha256: str, timeout: float = 20) -> dict[str, Any] | None:
+    """Look a file up on CivArchive, which indexes Civitai (deleted models included), Tensor.Art,
+    Hugging Face and other sites by SHA-256. Returns a Civitai-shaped version record or ``None``."""
+    sha = sha256.lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        return None
+    try:
+        data = get_json(f"{CIVARCHIVE}/api/sha256/{sha}", timeout=timeout)
+    except NetError as exc:
+        if exc.status in (404, 400):
+            return None
+        raise
+    return civarchive_record(data, sha)
+
+
+def civarchive_record(data: dict[str, Any], sha: str) -> dict[str, Any] | None:
+    model = (data or {}).get("model") or {}
+    if not model:
+        return None
+    v = model.get("version") or {}
+    platform = str(data.get("platform") or "")
+    words: list[str] = []
+    for t in model.get("trigger") or []:
+        words += [w.strip() for w in str(t).split(",") if w.strip()] if len(str(t)) > 60 else [str(t).strip()]
+    images = [{"url": i.get("image_url") or i.get("url"), "type": "image", "width": i.get("width"),
+               "height": i.get("height"), "nsfwLevel": i.get("nsfwLevel")}
+              for i in model.get("images") or []
+              if (i.get("image_url") or i.get("url")) and (i.get("type") or "image") == "image"]
+    civitai_id, civitai_vid = model.get("civitai_model_id"), model.get("civitai_model_version_id")
+    deleted = bool(model.get("deletedAt") or v.get("deletedAt"))
+    if platform == "civitai" and civitai_id and not deleted:
+        page = f"https://civitai.com/models/{civitai_id}" + (f"?modelVersionId={civitai_vid}" if civitai_vid else "")
+    else:
+        page = f"{CIVARCHIVE}/sha256/{sha}"
+    return {
+        "id": v.get("id") or civitai_vid,
+        "modelId": v.get("modelId") or model.get("id"),
+        "name": v.get("name"),
+        "baseModel": v.get("baseModel"),
+        "trainedWords": words[:40],
+        "description": v.get("description"),
+        "model": {"name": model.get("name"), "type": model.get("type"), "nsfw": bool(model.get("is_nsfw")),
+                  "tags": model.get("tags") or [], "creator": model.get("creator_username")},
+        "images": images[:12],
+        "files": [{"name": f.get("name"), "sizeKB": f.get("sizeKB"), "hashes": {"SHA256": (f.get("sha256") or "").upper()}}
+                  for f in v.get("files") or [] if (f.get("sha256") or "").lower() == sha],
+        "_source": "civarchive",
+        "_platform": platform,
+        "_platform_label": PLATFORM_LABELS.get(platform, platform.title() or "CivArchive"),
+        "_deleted": deleted,
+        "_page_url": page,
+    }

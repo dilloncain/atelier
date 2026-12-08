@@ -105,7 +105,11 @@ def civitai_summary(record: dict[str, Any]) -> dict[str, Any]:
         "base_model": record.get("baseModel"),
         "trained_words": [w.strip() for w in (record.get("trainedWords") or []) if isinstance(w, str) and w.strip()][:30],
         "nsfw": bool(model.get("nsfw")),
-        "url": f"https://civitai.com/models/{record.get('modelId') or model.get('id')}?modelVersionId={record.get('id')}",
+        "url": record.get("_page_url")
+        or f"https://civitai.com/models/{record.get('modelId') or model.get('id')}?modelVersionId={record.get('id')}",
+        "source_label": ("CivArchive" if record.get("_deleted") else record.get("_platform_label") or "CivArchive")
+        if record.get("_source") == "civarchive" else "Civitai",
+        "deleted": bool(record.get("_deleted")),
         "image_count": len(images),
         "fetched": record.get("_atelier_fetched"),
     }
