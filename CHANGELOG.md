@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.8 — 2026-12-08
+
+### Fixed
+- **Image to image ran Hi-res fix if it was switched on in Text to image.** The setting was shared between the tabs, so Image to image quietly made a second, larger pass and changed the picture more than the Denoise slider said. Hi-res fix now only applies to Text to image, and a test checks this. Thanks to Sildar for spotting it.
+- The LoRAs heading now says "1 doesn't match" instead of "1 don't match".
+
 ## 1.3.7 — 2026-12-08
 
 ### Improved
