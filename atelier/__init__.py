@@ -10,6 +10,6 @@ keeps working even when ComfyUI's own virtual environment is broken — the
 tool that repairs ComfyUI must not depend on it.
 """
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 __author__ = "dcain"
 APP_NAME = "Atelier"

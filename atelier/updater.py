@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -49,6 +51,29 @@ def is_newer(remote: str, local: str = __version__) -> bool:
 
 class UpdateError(Exception):
     pass
+
+
+def _replace(src: Path, dst: Path) -> None:
+    """Rename over ``dst``, clearing a read-only flag and waiting out brief locks (antivirus, indexer)."""
+    for i in range(30):
+        try:
+            replace_with_retry(src, dst, attempts=3)
+            return
+        except PermissionError:
+            if dst.exists():
+                try:
+                    os.chmod(dst, stat.S_IREAD | stat.S_IWRITE)
+                except OSError:
+                    pass
+            if i == 29:
+                raise
+            time.sleep(0.2)
+
+
+def _replace_copy(src: Path, dst: Path) -> None:
+    tmp = dst.with_name(dst.name + ".atelier-restore")
+    shutil.copy2(src, tmp)
+    _replace(tmp, dst)
 
 
 class Updater:
@@ -189,19 +214,43 @@ class Updater:
                 if rel.startswith(PROTECTED):
                     continue
                 plan.append((n, rel))
-            # back up what will be replaced, then write the new files
-            for _n, rel in plan:
+            # only files that actually change; back them up, then write them
+            changes: list[tuple[str, str, bytes]] = []
+            for n, rel in plan:
+                data = zf.read(n)
+                dst = root / rel
+                if dst.is_file() and dst.stat().st_size == len(data) and dst.read_bytes() == data:
+                    continue
+                changes.append((n, rel, data))
+            for _n, rel, _d in changes:
                 dst = root / rel
                 if dst.is_file():
                     (backup / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(dst, backup / rel)
-            for n, rel in plan:
-                dst = root / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                tmp = dst.with_name(dst.name + ".atelier-new")
-                with zf.open(n) as src, open(tmp, "wb") as out:
-                    shutil.copyfileobj(src, out)
-                replace_with_retry(tmp, dst)
+            done: list[str] = []
+            try:
+                for _n, rel, data in changes:
+                    dst = root / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = dst.with_name(dst.name + ".atelier-new")
+                    tmp.write_bytes(data)
+                    try:
+                        _replace(tmp, dst)
+                    except OSError:
+                        tmp.unlink(missing_ok=True)
+                        raise
+                    done.append(rel)
+            except OSError as exc:
+                for rel in done:  # put back what was already replaced, so the install stays consistent
+                    try:
+                        if (backup / rel).is_file():
+                            _replace_copy(backup / rel, root / rel)
+                        else:
+                            (root / rel).unlink(missing_ok=True)
+                    except OSError:
+                        log.exception("Could not restore %s", rel)
+                raise UpdateError(f"Couldn't replace {Path(getattr(exc, 'filename', '') or '?').name}: {exc.strerror or exc}. "
+                                  "Nothing was changed; close anything using Atelier's files and try again.") from exc
         (backup / "VERSION").parent.mkdir(parents=True, exist_ok=True)
         (backup / "VERSION").write_text(f"{__version__} -> {version}\n", "utf-8")
         return backup
