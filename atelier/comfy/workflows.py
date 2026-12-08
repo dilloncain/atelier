@@ -176,6 +176,9 @@ def normalize(data: dict[str, Any]) -> GenRequest:
         raise ValidationError("source_image", "add a source image first")
     if r.mode == "upscale" and not r.upscale.upscaler and r.upscale.scale > 1 and not r.upscale.refine:
         raise ValidationError("upscale", "pick an upscale model")
+    if r.mode != "txt2img":
+        # Hi-res fix is a Text to image setting; the shared settings mustn't leak into other tabs.
+        r.hires.enabled = False
     if r.hires.enabled and r.hires.method == "model" and not r.hires.upscaler:
         r.hires.method = "latent"
     return r
