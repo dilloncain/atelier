@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, winutil
+from .closewatch import CloseWatcher
 from .comfy.client import ComfyClient
 from .comfy.doctor import Doctor
 from .comfy.jobs import Job, JobTracker
@@ -75,6 +76,8 @@ class App:
         self.updater = Updater(self)
         self.video = VideoStudio(self)
         self.krita = KritaService(self)
+        self.stop_comfy_on_exit = False
+        self.closewatch = CloseWatcher(self)
         self.doctor = Doctor(self)
         self.styles = CollectionStore(data / "styles.json", seed=builtin_styles)
         self.snippets = CollectionStore(data / "snippets.json", seed=builtin_snippets)
@@ -169,6 +172,7 @@ class App:
         self.supervisor.start_watchdog()
         self.monitor.start()
         self.updater.start()
+        self.closewatch.start()
         threading.Thread(target=self._warm_up, name="warm-up", daemon=True).start()
         if self.settings.current.comfy_autostart and self.supervisor.state == "stopped":
             threading.Thread(target=self._autostart, name="comfy-autostart", daemon=True).start()
@@ -220,12 +224,12 @@ class App:
         log.info("Shutting down")
         for step in (self.monitor.stop, self.downloads.stop, self.hashes.stop, self.hashes.flush,
                      self.gallery.flush, self.thumbs.close, self.describer.close, self.updater.stop,
-                     self.supervisor.shutdown):
+                     self.closewatch.stop, self.supervisor.shutdown):
             try:
                 step()
             except Exception:
                 log.exception("Shutdown step failed")
-        if self.settings.current.comfy_stop_on_exit and self.supervisor.managed:
+        if (self.settings.current.comfy_stop_on_exit or self.stop_comfy_on_exit) and self.supervisor.managed:
             try:
                 self.supervisor.stop()
             except Exception:

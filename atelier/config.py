@@ -36,6 +36,7 @@ class Settings:
     # --- Atelier ---------------------------------------------------------
     port: int = 8190
     open_on_launch: str = "app"         # app | tab | none
+    quit_when_closed: bool = False      # quit Atelier (and the ComfyUI it started) when its last window closes
     # --- Generation ------------------------------------------------------
     preview_method: str = "auto"        # auto | taesd | latent2rgb | none
     output_prefix: str = "atelier/%date:yyyy-MM-dd%/atelier"
