@@ -250,7 +250,7 @@ class CreateView {
     const curModel = this.opts.models?.find((x) => x.name === this.s.model);
     const modelLabel = curModel?.arch_label ? `this ${curModel.arch_label} model` : "this model";
     const mism = this.s.loras.filter((l) => { const lo = this.opts.loras.find((x) => x.name === l.name); return lo && this.s.arch && !archOk(lo.arch, this.s.arch); }).length;
-    if (mism) head.querySelector(".hint").after(h("span", { class: "badge warn", title: "Some LoRAs were made for a different kind of model" }, icon("triangle-alert"), `${mism} don't match`));
+    if (mism) head.querySelector(".hint").after(h("span", { class: "badge warn", title: "Some LoRAs were made for a different kind of model" }, icon("triangle-alert"), `${mism} ${mism === 1 ? "doesn't" : "don't"} match`));
     this.s.loras.forEach((l, i) => {
       const info = this.opts.loras.find((x) => x.name === l.name);
       const ok = !info || !this.s.arch || archOk(info.arch, this.s.arch);
@@ -921,7 +921,7 @@ class CreateView {
     if (this.posEditor) { this.s.positive = this.posEditor.value; this.s.negative = this.negEditor.value; }
     const s = this.s;
     const loras = s.loras.map((l) => ({ name: l.name, strength: l.strength, enabled: l.enabled !== false, triggers: l.triggers || [] }));
-    const req = { ...s, loras };
+    const req = { ...s, loras, hires: s.mode === "txt2img" ? s.hires : { ...s.hires, enabled: false } };
     delete req.source_preview; delete req.source_w; delete req.source_h;
     return req;
   }
