@@ -3,7 +3,7 @@ import { h, icon, iconBtn, btn, clear, debounce, fmtBytes, fmtAgo, stem, append 
 import { api, qs } from "../api.js";
 import { store, on } from "../store.js";
 import { toast, errorToast, menu, confirmDialog, promptDialog, dialog } from "../ui.js";
-import { modelPreviewUrl, invalidateOptions, openInCreate, embeddingToken, looksNegative } from "../shared.js";
+import { modelPreviewUrl, invalidateOptions, openInCreate, embeddingToken } from "../shared.js";
 import { openModelFinder } from "../locate.js";
 
 const KIND_ICONS = { checkpoints: "box", diffusion_models: "box", loras: "layers", vae: "aperture", text_encoders: "type",
@@ -121,9 +121,10 @@ class LibraryView {
           hashing ? h("span", { class: "badge warn" }, "Hashing…") : null,
           (m.triggers || []).slice(0, 5).map((t) => h("span", { class: "badge", title: "Trigger word" }, t)))),
       h("div", { class: "m-actions" },
-        m.kind === "embeddings" ? btn(looksNegative(m) ? "Add to negative" : "Add to prompt",
-          () => openInCreate(looksNegative(m) ? { appendNegative: embeddingToken(m) } : { appendPrompt: embeddingToken(m) }),
-          { cls: "small", ico: looksNegative(m) ? "circle-minus" : "tag", title: `Adds ${embeddingToken(m)} in Create` }) : null,
+        m.kind === "embeddings" ? btn("Prompt", () => openInCreate({ appendPrompt: embeddingToken(m) }),
+          { cls: "small", ico: "plus", title: `Adds ${embeddingToken(m)} to the prompt in Create` }) : null,
+        m.kind === "embeddings" ? btn("Negative", () => openInCreate({ appendNegative: embeddingToken(m) }),
+          { cls: "small", ico: "minus", title: `Adds ${embeddingToken(m)} to the negative prompt in Create` }) : null,
         c ? null : btn("Identify", (e) => this.identify(m, e.currentTarget), { cls: "small", ico: "scan-search", title: "Hash the file and look it up on Civitai and CivArchive (Tensor.Art, Hugging Face, deleted Civitai models)" }),
         iconBtn("ellipsis", "More", (e) => menu(e.currentTarget, [
           { label: c ? "Refresh details" : "Identify online", icon: "scan-search", run: () => this.identify(m) },

@@ -38,6 +38,7 @@ const SECTIONS = [
   ]],
   ["Atelier", [
     ["open_on_launch", "When Atelier starts", "", "choice", { app: "Open its own window", tab: "Open a browser tab", none: "Do nothing" }],
+    ["quit_when_closed", "Quit when the window is closed", "About half a minute after the last Atelier window closes, Atelier stops, and so does ComfyUI if Atelier started it. It waits while something is generating or downloading, or while Krita is open."],
     ["port", "Atelier's port", "Takes effect next time Atelier starts.", "number"],
     ["krita_exe", "Krita program", "Leave empty to detect it.", "path"],
   ]],

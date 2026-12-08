@@ -5,7 +5,7 @@ import { store, on } from "../store.js";
 import { toast, errorToast, picker, menu, popover, closePopover, dialog, promptDialog, confirmDialog } from "../ui.js";
 import { PromptEditor, entries, invalidatePromptCaches } from "../prompt.js";
 import { modelOptions, thumbUrl, fileUrl, modelPreviewUrl, reuseSettings, useAsSource, openInKrita, setFavorite,
-         reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, embeddingToken, looksNegative, improvePrompt } from "../shared.js";
+         reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, embeddingToken, improvePrompt } from "../shared.js";
 
 const DEFAULTS = {
   mode: "txt2img", model: "", model_kind: "checkpoint", arch: "", clip: "", clip_type: "lumina2", vae: "", shift: 3,
@@ -568,28 +568,23 @@ class CreateView {
     try { items = (await api.get("/api/models?kind=embeddings")).items; } catch (e) { return errorToast(e); }
     const add = (editor, m, where) => { closePopover(); editor.insert(embeddingToken(m)); toast(`Added to the ${where}`, "success"); };
     const arch = this.opts?.models?.find((x) => x.name === this.s.model)?.arch;
-    const list = h("div", { style: { width: "400px" } }, h("h3", {}, "Embeddings add a trained word to your prompt"),
+    const list = h("div", { style: { width: "340px" } }, h("h3", {}, "Embeddings add a trained word to your prompt"),
       items.length ? h("div", { class: "emb-list" }, items.slice().sort((a, b) => stem(a.file).localeCompare(stem(b.file))).map((m) => {
-        const neg = looksNegative(m);
-        const off = arch && m.arch !== "unknown" && m.arch !== arch && !archOk(m.arch, arch);
+        const off = arch && m.arch !== "unknown" && !archOk(m.arch, arch);
         const word = stem(m.file);
         const from = m.civitai?.model_name && m.civitai.model_name !== word ? m.civitai.model_name : "";
+        const tip = [embeddingToken(m), from ? `From: ${from}` : "", off ? `Made for ${m.arch_label}` : ""].filter(Boolean).join("\n");
         return h("div", { class: `emb-row ${off ? "mismatch" : ""}` },
-          h("button", { class: "emb-item", type: "button", title: `${embeddingToken(m)}${from ? "\nFrom: " + from : ""}`,
-            onclick: () => neg ? add(this.negEditor, m, "negative prompt") : add(this.posEditor, m, "prompt") },
-            icon(neg ? "circle-minus" : "tag"),
-            h("span", { class: "emb-text" },
-              h("span", { class: "emb-word" }, word),
-              from ? h("span", { class: "emb-from" }, from) : null),
-            h("span", { class: "emb-tags" },
-              neg ? h("span", { class: "badge" }, "negative") : null,
-              off ? h("span", { class: "badge warn", title: `Made for ${m.arch_label}` }, m.arch_label) : null)),
-          iconBtn(neg ? "plus" : "circle-minus", neg ? "Add to the prompt instead" : "Add to the negative prompt",
-            () => neg ? add(this.posEditor, m, "prompt") : add(this.negEditor, m, "negative prompt"), "small"));
+          h("span", { class: "emb-word", title: tip }, word),
+          off ? h("span", { class: "badge warn", title: `Made for ${m.arch_label}` }, m.arch_label) : null,
+          h("button", { class: "emb-add", type: "button", title: "Add to the prompt", "aria-label": `Add ${word} to the prompt`,
+            onclick: () => add(this.posEditor, m, "prompt") }, "+"),
+          h("button", { class: "emb-add neg", type: "button", title: "Add to the negative prompt", "aria-label": `Add ${word} to the negative prompt`,
+            onclick: () => add(this.negEditor, m, "negative prompt") }, "\u2212"));
       }))
         : h("p", { class: "faint", style: { margin: "0 4px 8px", fontSize: "12.5px" } }, "No embeddings yet. Put .safetensors or .pt files in ComfyUI's models\\embeddings folder, or find them on Civitai (type: Embedding)."),
       h("p", { class: "faint", style: { margin: "8px 4px 2px", fontSize: "12px" } },
-        "Click one to add it where it's usually used. You can also type embedding:name in either prompt and weight it like a tag, e.g. (embedding:EasyNegative:1.2)."));
+        "+ adds it to the prompt, \u2212 to the negative prompt. Hover a name for details. You can also type embedding:name in either prompt and weight it like a tag, e.g. (embedding:EasyNegative:1.2)."));
     popover(anchor, list);
   }
 
