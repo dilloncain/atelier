@@ -18,7 +18,12 @@ async function request(method, path, body, extraHeaders = {}) {
   catch (e) { throw new ApiError("Atelier isn't responding — is it still running?", 0); }
   const ctype = res.headers.get("Content-Type") || "";
   const data = ctype.includes("json") ? await res.json().catch(() => ({})) : null;
-  if (!res.ok) throw new ApiError((data && data.error) || `Request failed (${res.status})`, res.status, data);
+  if (!res.ok) {
+    // An older Atelier still running behind newer pages (files replaced while it ran) knows fewer routes.
+    if (res.status === 404 && data && (data.code === "restart_needed" || /^No API route/.test(data.error || "")))
+      throw new ApiError("Atelier's files were updated while it was running. Restart it: run Stop Atelier, then Atelier.", 404, { ...data, code: "restart_needed" });
+    throw new ApiError((data && data.error) || `Request failed (${res.status})`, res.status, data);
+  }
   return data;
 }
 
