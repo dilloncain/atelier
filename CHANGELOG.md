@@ -5,6 +5,8 @@
 ### Fixed
 - The "Krita is open" notice showed a huge info icon. It's now a small notice bar, and every icon has a sensible default size so this can't happen elsewhere.
 
+- If Atelier's files are replaced while it's running (for example by extracting a new zip over it), the pages now say to restart Atelier, instead of showing "No API route for …".
+
 ### Docs
 - The user guide (`Atelier Guide.pdf`) and the README cover everything up to this version: Video, Sort tags, Improve, Embeddings, size controls, wider Identify, Updates, and new troubleshooting tips. New screenshots throughout.
 
