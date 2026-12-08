@@ -71,6 +71,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
     - **Preview**: the exact prompt that will be sent
   - Inline random choices: `{red|blue}`, `{2$$a|b|c}`, `{1-3$$a|b|c|d}`, and weighted `{3::often|1::rarely}`.
   - The **×** in the corner of each prompt box clears it (with Undo).
+  - **Sort tags** (the list button) reorders tags the way the model expects: quality, who, character, series, artist, appearance, clothing, pose, framing, setting, lighting, style for Illustrious and NoobAI, or score tags first for Pony.
   - **Improve** (the wand) expands a short idea into a full prompt with your local Qwen3.5 model (download one on the Image to prompt page).
   - *Quality tags* and *Standard negative* add each model's recommended prefix and negative. Switch them off to write your own.
 - **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions). Click one to add it as `embedding:name`; negative ones like EasyNegative go into the negative prompt. You can also type `emb…` for suggestions, or use *Add to prompt* in the Library.

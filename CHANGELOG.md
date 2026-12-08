@@ -4,6 +4,7 @@
 
 ### New
 - **Improve prompt.** Write a short idea and press *Improve* (the wand in Create's prompt toolbar, or the button above the video prompt). Your local Qwen3.5 model expands it into a full prompt: comma-separated detail for images, a cinematic paragraph for video. For Image to video it also looks at the starting frame. Undo puts your words back. It uses the same model as Image to prompt, so nothing is sent online.
+- **Sort tags.** The list button in Create's prompt toolbar puts your tags in the order the model was trained on. For Illustrious and NoobAI that's quality, then who (1girl, solo), character, series, artist, appearance, clothing, pose, other details, framing, setting, lighting and style. For Pony it's score tags first, then source and rating. You see the groups before you apply them. LoRA tags, embeddings and sentences stay at the end, weights like `(smile:1.2)` are kept, and each `BREAK` section is sorted on its own. Undo restores the original order.
 
 ## 1.3.0 — 2026-12-08
 
