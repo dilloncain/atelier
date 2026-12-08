@@ -247,6 +247,10 @@ class CreateView {
       h("span", { class: "hint" }, this.s.loras.length ? `${this.s.loras.filter((l) => l.enabled !== false).length} active` : ""),
       h("div", { class: "tools" }, btn("Add", (e) => this.openLoraPicker(e.currentTarget), { cls: "small ghost", ico: "plus" })));
     append(wrap, head);
+    const curModel = this.opts.models?.find((x) => x.name === this.s.model);
+    const modelLabel = curModel?.arch_label ? `this ${curModel.arch_label} model` : "this model";
+    const mism = this.s.loras.filter((l) => { const lo = this.opts.loras.find((x) => x.name === l.name); return lo && this.s.arch && !archOk(lo.arch, this.s.arch); }).length;
+    if (mism) head.querySelector(".hint").after(h("span", { class: "badge warn", title: "Some LoRAs were made for a different kind of model" }, icon("triangle-alert"), `${mism} don't match`));
     this.s.loras.forEach((l, i) => {
       const info = this.opts.loras.find((x) => x.name === l.name);
       const ok = !info || !this.s.arch || archOk(info.arch, this.s.arch);
@@ -256,7 +260,7 @@ class CreateView {
       const range = h("input", { type: "range", min: -1, max: 2, step: 0.05, value: l.strength, "aria-label": `${stem(l.name)} strength`,
         oninput: () => { l.strength = parseFloat(range.value); out.textContent = l.strength.toFixed(2); this.save(); } });
       range.addEventListener("dblclick", () => { l.strength = 1; range.value = 1; out.textContent = "1.00"; this.save(); });
-      const row = h("div", { class: `lora ${l.enabled === false ? "off" : ""}` },
+      const row = h("div", { class: `lora ${l.enabled === false ? "off" : ""} ${ok ? "" : "mismatch"}` },
         h("label", { class: "switch", title: "Use this LoRA" }, h("input", { type: "checkbox", checked: l.enabled !== false,
           onchange: (e) => { l.enabled = e.target.checked; this.save(); row.classList.toggle("off", !l.enabled); } })),
         h("span", { class: "lora-name", title: l.name, onclick: (e) => this.openLoraPicker(e.currentTarget, i) }, info?.label || stem(l.name)),
@@ -266,7 +270,11 @@ class CreateView {
         triggers.length ? h("div", { class: "triggers" }, triggers.map((t) => h("button", { type: "button",
           class: `chip ${active.has(t) ? "on" : ""}`, title: active.has(t) ? "Added to the prompt — click to leave it out" : "Click to add this trigger word to the prompt",
           onclick: (e) => { active.has(t) ? active.delete(t) : active.add(t); l.triggers = [...active]; e.currentTarget.classList.toggle("on"); this.save(); } },
-          h("span", {}, t)))) : null);
+          h("span", {}, t)))) : null,
+        ok ? null : h("div", { class: "lora-warn" }, icon("triangle-alert"),
+          h("span", { class: "grow" }, `Made for ${info.arch_label}, so it won't work with ${modelLabel}. It will be ignored or spoil the image.`),
+          l.enabled === false ? null : h("button", { class: "linklike", type: "button",
+            onclick: () => { l.enabled = false; this.save(); this.renderControls(); } }, "Turn off")));
       append(wrap, row);
     });
     if (!this.s.loras.length) append(wrap, h("p", { class: "faint", style: { margin: "0", fontSize: "12.5px" } }, "Optional. Trigger words appear here when Atelier knows them."));
@@ -560,15 +568,22 @@ class CreateView {
     try { items = (await api.get("/api/models?kind=embeddings")).items; } catch (e) { return errorToast(e); }
     const add = (editor, m, where) => { closePopover(); editor.insert(embeddingToken(m)); toast(`Added to the ${where}`, "success"); };
     const arch = this.opts?.models?.find((x) => x.name === this.s.model)?.arch;
-    const list = h("div", { style: { width: "380px" } }, h("h3", {}, "Embeddings add a trained word to your prompt"),
-      items.length ? h("div", { style: { maxHeight: "340px", overflow: "auto" } }, items.map((m) => {
+    const list = h("div", { style: { width: "400px" } }, h("h3", {}, "Embeddings add a trained word to your prompt"),
+      items.length ? h("div", { class: "emb-list" }, items.slice().sort((a, b) => stem(a.file).localeCompare(stem(b.file))).map((m) => {
         const neg = looksNegative(m);
-        const off = arch && m.arch !== "unknown" && m.arch !== arch;
-        return h("div", { class: "row" },
-          h("button", { class: "menu-item grow", type: "button", title: embeddingToken(m),
+        const off = arch && m.arch !== "unknown" && m.arch !== arch && !archOk(m.arch, arch);
+        const word = stem(m.file);
+        const from = m.civitai?.model_name && m.civitai.model_name !== word ? m.civitai.model_name : "";
+        return h("div", { class: `emb-row ${off ? "mismatch" : ""}` },
+          h("button", { class: "emb-item", type: "button", title: `${embeddingToken(m)}${from ? "\nFrom: " + from : ""}`,
             onclick: () => neg ? add(this.negEditor, m, "negative prompt") : add(this.posEditor, m, "prompt") },
-            icon(neg ? "circle-minus" : "tag"), m.civitai?.model_name || stem(m.file),
-            h("span", { class: "mi-sub" }, [neg ? "negative" : null, off ? `made for ${m.arch_label}` : null].filter(Boolean).join(" · "))),
+            icon(neg ? "circle-minus" : "tag"),
+            h("span", { class: "emb-text" },
+              h("span", { class: "emb-word" }, word),
+              from ? h("span", { class: "emb-from" }, from) : null),
+            h("span", { class: "emb-tags" },
+              neg ? h("span", { class: "badge" }, "negative") : null,
+              off ? h("span", { class: "badge warn", title: `Made for ${m.arch_label}` }, m.arch_label) : null)),
           iconBtn(neg ? "plus" : "circle-minus", neg ? "Add to the prompt instead" : "Add to the negative prompt",
             () => neg ? add(this.posEditor, m, "prompt") : add(this.negEditor, m, "negative prompt"), "small"));
       }))
