@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-08
+
+### New
+- **Improve prompt.** Write a short idea and press *Improve* (the wand in Create's prompt toolbar, or the button above the video prompt). Your local Qwen3.5 model expands it into a full prompt: comma-separated detail for images, a cinematic paragraph for video. For Image to video it also looks at the starting frame. Undo puts your words back. It uses the same model as Image to prompt, so nothing is sent online.
+
 ## 1.3.0 — 2026-12-08
 
 ### New

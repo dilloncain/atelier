@@ -71,6 +71,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
     - **Preview**: the exact prompt that will be sent
   - Inline random choices: `{red|blue}`, `{2$$a|b|c}`, `{1-3$$a|b|c|d}`, and weighted `{3::often|1::rarely}`.
   - The **×** in the corner of each prompt box clears it (with Undo).
+  - **Improve** (the wand) expands a short idea into a full prompt with your local Qwen3.5 model (download one on the Image to prompt page).
   - *Quality tags* and *Standard negative* add each model's recommended prefix and negative. Switch them off to write your own.
 - **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions). Click one to add it as `embedding:name`; negative ones like EasyNegative go into the negative prompt. You can also type `emb…` for suggestions, or use *Add to prompt* in the Library.
 - **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here.
@@ -86,7 +87,7 @@ These pages make short clips with **Wan 2.2**, using ComfyUI's built-in video no
 
 - Choose **Wan 2.2 5B** (one model for both pages, about 17 GB) or **Wan 2.2 14B** (best quality, separate text and image models). The first time, **Download** fetches the exact files from Comfy-Org's official repacks.
 - With the 14B, **Fast mode** uses 4-step LoRAs, so a 5-second clip takes about a minute on a fast GPU.
-- Describe the subject, the motion and the camera in full sentences. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
+- Describe the subject, the motion and the camera in full sentences, or write a short idea and press **Improve**. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
 - Clips are saved in `<ComfyUI>\output\atelier\video\<date>\`.
 
 ## Image to prompt
