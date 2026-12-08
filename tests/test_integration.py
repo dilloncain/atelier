@@ -462,6 +462,59 @@ class VideoTest(unittest.TestCase):
         self.assertTrue(all(k.isdigit() for k in g))
         self.assertEqual(len(stages), 3)
 
+    def test_loras_anime_model_and_atelier_downloads(self):
+        from atelier.video import FILES, VideoError, VideoRequest, build, normalize
+        m = self.env.comfy_root / "models"
+        for k in ("anime_high", "anime_low", "vae21", "umt5", "i2v_fast_high", "i2v_fast_low"):
+            f = FILES[k]
+            (m / f.kind).mkdir(parents=True, exist_ok=True)
+            write_safetensors(m / f.kind / f.name, {"x": ("F16", [1])})
+        wan = {"diffusion_model.blocks.0.cross_attn.k.lora_down.weight": ("F16", [4, 8]),
+               "diffusion_model.blocks.0.self_attn.q.lora_down.weight": ("F16", [4, 8])}
+        write_safetensors(m / "loras" / "anime_style_high_noise.safetensors", wan)
+        write_safetensors(m / "loras" / "anime_style_low_noise.safetensors", wan)
+        write_safetensors(m / "loras" / "sdxl_thing.safetensors", {"lora_unet_input_blocks_0.lora_down.weight": ("F16", [4, 8])})
+        self.env.post("/api/models/refresh", {})
+        _, st = self.env.get("/api/video/status")
+        self.assertNotIn("t2v", st["models"]["wan22_14b_anime"]["modes"])
+        self.assertTrue(st["models"]["wan22_14b_anime"]["modes"]["i2v"]["ready"])
+        names = {x["file"]: x for x in st["loras"]}
+        self.assertEqual(set(names), {"anime_style_high_noise.safetensors", "anime_style_low_noise.safetensors"})
+        self.assertEqual(names["anime_style_high_noise.safetensors"]["expert"], "high")
+        with self.assertRaises(VideoError):
+            normalize({"mode": "t2v", "model": "wan22_14b_anime", "positive": "x"})
+        # LoRAs land on the right expert; the anime model loads as fp8 and gets its style prefix
+        req = normalize({"mode": "i2v", "model": "wan22_14b_anime", "positive": "she waves", "image": "a.png",
+                         "loras": [{"name": "anime_style_high_noise.safetensors"},
+                                   {"name": "anime_style_low_noise.safetensors", "strength": 0.8},
+                                   {"name": FILES["i2v_fast_high"].name}]})
+        self.assertEqual([x["expert"] for x in req.loras], ["high", "low"])
+        g, _ = build(req, 1, "atelier/video/x")
+        loras = [n["inputs"]["lora_name"] for n in g.values() if n["class_type"] == "LoraLoaderModelOnly"]
+        self.assertEqual(len(loras), 4)
+        self.assertTrue(all(n["inputs"]["weight_dtype"] == "fp8_e4m3fn" for n in g.values() if n["class_type"] == "UNETLoader"))
+        texts = [n["inputs"]["text"] for n in g.values() if n["class_type"] == "CLIPTextEncode"]
+        self.assertIn("Japanese anime style, she waves", texts)
+        g5, _ = build(VideoRequest(mode="t2v", model="wan22_5b", positive="x", loras=req.loras), 1, "p")
+        self.assertEqual(sum(n["class_type"] == "LoraLoaderModelOnly" for n in g5.values()), 2)
+        code, res = self.env.post("/api/video/generate", {"mode": "i2v", "model": "wan22_14b_anime", "positive": "x",
+                                                          "image": "a.png", "loras": [{"name": "gone.safetensors"}]})
+        self.assertEqual(code, 400)
+        self.assertIn("LoRA not found", res["error"])
+        # Atelier's downloads: grouped by feature, shared files flagged, only those files can be deleted
+        _, data = self.env.get("/api/models/atelier")
+        anime = next(x for x in data["groups"] if x["id"] == "video:wan22_14b_anime:i2v")
+        umt5 = next(f for f in anime["files"] if f["file"] == FILES["umt5"].name)
+        self.assertTrue(umt5["installed"])
+        self.assertIn("Wan 2.2 5B: text to video and image to video", umt5["shared_with"])
+        code, res = self.env.post("/api/models/atelier/delete", {"items": [{"kind": "loras", "name": "sdxl_thing.safetensors"}]})
+        self.assertEqual(code, 400)
+        high = next(f for f in anime["files"] if f["file"] == FILES["anime_high"].name)
+        code, res = self.env.post("/api/models/atelier/delete", {"items": [{"kind": high["kind"], "name": high["name"]}]})
+        self.assertEqual(code, 200, res)
+        self.assertFalse((m / "diffusion_models" / FILES["anime_high"].name).exists())
+        self.assertFalse(self.env.get("/api/video/status")[1]["models"]["wan22_14b_anime"]["modes"]["i2v"]["ready"])
+
 
 class EnhanceTest(unittest.TestCase):
     def setUp(self):
