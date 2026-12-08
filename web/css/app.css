@@ -241,6 +241,24 @@ details.block[open] > summary .chev { transform: rotate(90deg); }
 .lora .strength output { width: 38px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--step--1); }
 .lora .triggers { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 5px; }
 .lora.off .lora-name, .lora.off .strength { opacity: .45; }
+.lora.mismatch { border-left: 3px solid var(--amber); padding-left: 9px; margin-left: -12px; background: linear-gradient(90deg, rgba(229, 162, 74, .10), rgba(229, 162, 74, 0) 70%); border-top-color: transparent; }
+.lora.mismatch .lora-name { color: #f0bd7a; }
+.lora .lora-warn { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 7px; font-size: var(--step--1); color: #f0bd7a; line-height: 1.35; }
+.lora .lora-warn svg { width: 14px; height: 14px; flex: none; margin-top: 1px; }
+.linklike { border: 0; background: none; padding: 0; color: var(--gilt-hi); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.linklike:hover { text-decoration: underline; }
+.block-head .badge.warn { margin-left: 6px; }
+.emb-list { max-height: 360px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.emb-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
+.emb-row:hover { background: #2e2e35; }
+.emb-item { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 8px 9px; border: 0; background: transparent; color: var(--paper); border-radius: 6px; font: inherit; text-align: left; cursor: pointer; }
+.emb-item:hover, .emb-item:focus-visible { background: #34343b; box-shadow: none; }
+.emb-item > svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.emb-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.emb-word { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emb-from { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emb-tags { display: flex; gap: 4px; flex: none; }
+.emb-row.mismatch .emb-word { color: #f0bd7a; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 26px; padding: 0 9px;
