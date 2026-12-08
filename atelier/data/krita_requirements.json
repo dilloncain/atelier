@@ -1,0 +1,235 @@
+{
+ "plugin_version": "1.53.0",
+ "zip_sha256": "05b4e4072faecbcfa441a8829c97492cfe35974c92e407d0197db4e78ec91cbe",
+ "custom_nodes": [
+  {
+   "name": "ControlNet Preprocessors",
+   "folder": "comfyui_controlnet_aux",
+   "url": "https://github.com/Fannovel16/comfyui_controlnet_aux",
+   "commit": "e8b689a513c3e6b63edc44066560ca5919c0576e",
+   "nodes": [
+    "InpaintPreprocessor",
+    "DepthAnythingV2Preprocessor"
+   ]
+  },
+  {
+   "name": "IP-Adapter",
+   "folder": "ComfyUI_IPAdapter_plus",
+   "url": "https://github.com/cubiq/ComfyUI_IPAdapter_plus",
+   "commit": "b188a6cb39b512a9c6da7235b880af42c78ccd0d",
+   "nodes": [
+    "IPAdapterModelLoader",
+    "IPAdapter"
+   ]
+  },
+  {
+   "name": "External Tooling Nodes",
+   "folder": "comfyui-tooling-nodes",
+   "url": "https://github.com/Acly/comfyui-tooling-nodes",
+   "commit": "ca01116495cad1f2d8440641f26ced8fbdbbe8de",
+   "nodes": [
+    "ETN_LoadImageCache",
+    "ETN_SaveImageCache",
+    "ETN_Translate"
+   ]
+  },
+  {
+   "name": "Inpaint Nodes",
+   "folder": "comfyui-inpaint-nodes",
+   "url": "https://github.com/Acly/comfyui-inpaint-nodes",
+   "commit": "12937559e1aea4bb073e9e82f915d1dab92f248b",
+   "nodes": [
+    "INPAINT_LoadFooocusInpaint",
+    "INPAINT_ShrinkMask",
+    "INPAINT_StabilizeMask",
+    "INPAINT_ColorMatch"
+   ]
+  }
+ ],
+ "resources": [
+  {
+   "id": "clip_vision-ip_adapter-sdxl",
+   "kind": "clip_vision",
+   "arch": "sdxl",
+   "identifier": "ip_adapter",
+   "name": "CLIP Vision",
+   "search": [
+    "sd1.5/pytorch_model.bin",
+    "sd1.5/model.safetensors",
+    "clip-vision_vit-h.safetensors",
+    "clip-vit-h-14-laion2b-s32b-b79k"
+   ],
+   "files": [
+    {
+     "path": "models/clip_vision/clip-vision_vit-h.safetensors",
+     "url": "https://huggingface.co/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors",
+     "sha256": "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030"
+    }
+   ]
+  },
+  {
+   "id": "inpaint-default-all",
+   "kind": "inpaint",
+   "arch": "all",
+   "identifier": "default",
+   "name": "MAT Inpaint",
+   "search": [
+    "MAT_Places512_G_fp16",
+    "Places_512_FullData_G",
+    "big-lama.pt"
+   ],
+   "files": [
+    {
+     "path": "models/inpaint/MAT_Places512_G_fp16.safetensors",
+     "url": "https://huggingface.co/Acly/MAT/resolve/main/MAT_Places512_G_fp16.safetensors",
+     "sha256": "309dd6ce6e04034dc4b6b15c7bd2a4844d158e03eb2a139e0eca6b366e40c0de"
+    }
+   ]
+  },
+  {
+   "id": "inpaint-fooocus_head-sdxl",
+   "kind": "inpaint",
+   "arch": "sdxl",
+   "identifier": "fooocus_head",
+   "name": "Fooocus Inpaint (fooocus_head)",
+   "search": [
+    "fooocus_inpaint_head.pth"
+   ],
+   "files": [
+    {
+     "path": "models/inpaint/fooocus_inpaint_head.pth",
+     "url": "https://huggingface.co/lllyasviel/fooocus_inpaint/resolve/main/fooocus_inpaint_head.pth",
+     "sha256": "32f7f838e0c6d8f13437ba8411e77a4688d77a2e34df8857e4ef4d51f6b97692"
+    }
+   ]
+  },
+  {
+   "id": "inpaint-fooocus_patch-sdxl",
+   "kind": "inpaint",
+   "arch": "sdxl",
+   "identifier": "fooocus_patch",
+   "name": "Fooocus Inpaint (fooocus_patch)",
+   "search": [
+    "inpaint_v26.fooocus"
+   ],
+   "files": [
+    {
+     "path": "models/inpaint/inpaint_v26.fooocus.patch",
+     "url": "https://huggingface.co/lllyasviel/fooocus_inpaint/resolve/main/inpaint_v26.fooocus.patch",
+     "sha256": "f8657a025104e22d70f9c060635d8e8c2196f433871a2f68dc40abd2171f0d59"
+    }
+   ]
+  },
+  {
+   "id": "ip_adapter-reference-sdxl",
+   "kind": "ip_adapter",
+   "arch": "sdxl",
+   "identifier": "reference",
+   "name": "IP-Adapter (SDXL)",
+   "search": [
+    "ip-adapter_sdxl_vit-h"
+   ],
+   "files": [
+    {
+     "path": "models/ipadapter/ip-adapter_sdxl_vit-h.safetensors",
+     "url": "https://huggingface.co/h94/IP-Adapter/resolve/main/sdxl_models/ip-adapter_sdxl_vit-h.safetensors",
+     "sha256": "ebf05d918348aec7abb02a5e9ecef77e0aaea6914a5c4ea13f50d45eb1681831"
+    }
+   ]
+  },
+  {
+   "id": "lora-hyper-sdxl",
+   "kind": "lora",
+   "arch": "sdxl",
+   "identifier": "hyper",
+   "name": "Hyper-SD LoRA (SDXL)",
+   "search": [
+    "Hyper-SDXL-8steps-CFG-lora"
+   ],
+   "files": [
+    {
+     "path": "models/loras/Hyper-SDXL-8steps-CFG-lora.safetensors",
+     "url": "https://huggingface.co/ByteDance/Hyper-SD/resolve/main/Hyper-SDXL-8steps-CFG-lora.safetensors",
+     "sha256": "55b51334c85061afff5eff7c550b61963c8b8607a5868bbe4f26db49374719b1"
+    }
+   ]
+  },
+  {
+   "id": "text_encoder-qwen_3_4b-zimage",
+   "kind": "text_encoder",
+   "arch": "zimage",
+   "identifier": "qwen_3_4b",
+   "name": "Qwen 3 4B",
+   "search": [
+    "qwen_3_4b",
+    "qwen3-4b",
+    "qwen3_4b",
+    "qwen_3",
+    "qwen-3"
+   ],
+   "files": [
+    {
+     "path": "models/text_encoders/Qwen3-4B-Q4_K_M.gguf",
+     "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+     "sha256": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a"
+    }
+   ]
+  },
+  {
+   "id": "upscaler-default-all",
+   "kind": "upscaler",
+   "arch": "all",
+   "identifier": "default",
+   "name": "NMKD Superscale",
+   "search": [
+    "4x_NMKD-Superscale-SP_178000_G.pth"
+   ],
+   "files": [
+    {
+     "path": "models/upscale_models/4x_NMKD-Superscale-SP_178000_G.pth",
+     "url": "https://huggingface.co/gemasai/4x_NMKD-Superscale-SP_178000_G/resolve/main/4x_NMKD-Superscale-SP_178000_G.pth",
+     "sha256": "1d1b0078fe71446e0469d8d4df59e96baa80d83cda600d68237d655830821bcc"
+    }
+   ]
+  },
+  {
+   "id": "upscaler-fast_2x-all",
+   "kind": "upscaler",
+   "arch": "all",
+   "identifier": "fast_2x",
+   "name": "OmniSR Superscale (fast_2x)",
+   "search": [
+    "OmniSR_X2_DIV2K.safetensors"
+   ],
+   "files": [
+    {
+     "path": "models/upscale_models/OmniSR_X2_DIV2K.safetensors",
+     "url": "https://huggingface.co/Acly/Omni-SR/resolve/main/OmniSR_X2_DIV2K.safetensors",
+     "sha256": "79408fc23203bf161faa957c4a602cc40521ed2235a72d976bd9d375e6644611"
+    }
+   ]
+  },
+  {
+   "id": "vae-default-zimage",
+   "kind": "vae",
+   "arch": "zimage",
+   "identifier": "default",
+   "name": "VAE (Flux)",
+   "search": [
+    "z-image",
+    "flux-",
+    "flux_",
+    "flux/",
+    "flux1",
+    "ae.s"
+   ],
+   "files": [
+    {
+     "path": "models/vae/flux_vae.safetensors",
+     "url": "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+     "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+    }
+   ]
+  }
+ ]
+}
