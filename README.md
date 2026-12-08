@@ -54,7 +54,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 ## Create
 
 - **Model**: pick a checkpoint or a Z-Image model. Atelier then applies the right sampler, scheduler, steps, CFG and size for it. Press *Undo* in the toast to keep your old values. The bookmark icon saves your current settings as that model's defaults.
-- **LoRAs**: matching LoRAs are listed first. Ones that don't fit the model are flagged. If Atelier knows a LoRA's trigger words, they appear as chips: click a chip to add or remove that word.
+- **LoRAs**: matching LoRAs are listed first. One made for a different kind of model (say an SD 1.5 LoRA on an Illustrious checkpoint) gets an amber edge, a short note and a **Turn off** button. If Atelier knows a LoRA's trigger words, they appear as chips: click a chip to add or remove that word.
 - **Prompt**:
   - Type and get Danbooru tag suggestions.
   - **Ctrl+↑ / Ctrl+↓** changes the weight of the tag under the cursor.
@@ -78,7 +78,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
   - **Sort tags** (the list button) reorders tags the way the model expects: quality, who, character, series, artist, appearance, clothing, pose, framing, setting, lighting, style for Illustrious and NoobAI, or score tags first for Pony.
   - **Improve** (the wand) expands a short idea into a full prompt with your local Qwen3.5 model (download one on the Image to prompt page).
   - *Quality tags* and *Standard negative* add each model's recommended prefix and negative. Switch them off to write your own.
-- **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions). Click one to add it as `embedding:name`; negative ones like EasyNegative go into the negative prompt. You can also type `emb…` for suggestions, or use *Add to prompt* in the Library.
+- **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions) by the word they add, with the Civitai name underneath. Click one to add it as `embedding:name`; negative ones like EasyNegative go into the negative prompt. You can also type `emb…` for suggestions, or use *Add to prompt* in the Library.
 - **Size**: presets, exact width and height, and swap, in Text to image and Image to image. In Image to image, the crop button matches the source image's shape, and Atelier tells you when the source will be cropped to fit.
 - **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here. Upscale has 1.5×, 2×, 3× and 4× buttons that show the final size.
 - **Hi-res fix**: renders, then upscales and refines, using an upscale model or a fast latent upscale.

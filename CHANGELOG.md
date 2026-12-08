@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.7 — 2026-12-08
+
+### Improved
+- **Embeddings list is easier to read and pick from.** Each entry now leads with the short word it adds (for example `lazypos`), with the Civitai page name in small text underneath on one line. Before, files from one Civitai page all showed the same long title, so you couldn't tell them apart. The list is sorted by word, each row is a bigger click target, and embeddings made for a different kind of model get an amber tag. Whether an embedding goes in the negative prompt is now decided by its file name first, so `lazypos` is no longer marked negative just because its Civitai page also offers LazyNegative.
+- **LoRAs that don't match the checkpoint now stand out.** The row gets an amber edge and a short note, such as "Made for SD 1.5, so it won't work with this Illustrious model", with a **Turn off** button. The LoRAs heading shows how many don't match. Wan video and Qwen-Image LoRAs are now recognised too, instead of showing as Unknown, so adding one to an image model is flagged as well. Thanks to Sildar for the suggestions.
+
 ## 1.3.6 — 2026-12-08
 
 ### Fixed
