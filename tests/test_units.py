@@ -126,6 +126,15 @@ class WorkflowTests(unittest.TestCase):
                         self.assertIn(v[0], g, f"{mode}: node {nid} links to missing {v[0]}")
             self.assertTrue(any(n["class_type"] == "SaveImage" for n in g.values()))
 
+    def test_hires_fix_only_applies_to_text_to_image(self):
+        def samplers(mode, **extra):
+            req = workflows.normalize({"mode": mode, "model": "m.safetensors", "source_image": "a.png",
+                                       "hires": {"enabled": True, "method": "latent"}, **extra})
+            g = workflows.build(req, "pos", "neg", seed=1, source_size=(100, 100)).graph
+            return sum(n["class_type"].startswith("KSampler") for n in g.values()), req.hires.enabled
+        self.assertEqual(samplers("txt2img"), (2, True))
+        self.assertEqual(samplers("img2img"), (1, False))
+
     def test_overrides_whitelist(self):
         out = workflows.apply_overrides({"cfg": 5, "loras": [{"name": "a", "strength": 1}]},
                                         {"cfg": 7, "lora_strength": {"index": 0, "value": 0.5}})
