@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import os
 import re
 import socket
 import time
@@ -413,10 +414,21 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(Response.json({"error": "File not found"}, 404), method)
             return
         with fh:
-            size = resp.file.stat().st_size
+            st = os.fstat(fh.fileno())
+            size = st.st_size
+            # The ETag changes whenever the file does, so a reused file name never shows an old picture.
+            etag = f'"{st.st_size:x}-{st.st_mtime_ns:x}"'
+            if resp.status == 200 and etag in (self.headers.get("If-None-Match") or ""):
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self._common_headers()
+                self.send_header("Cache-Control", resp.headers.get("Cache-Control", "no-cache"))
+                self.end_headers()
+                return
             self.send_response(resp.status)
             self.send_header("Content-Type", resp.content_type)
             self.send_header("Content-Length", str(size))
+            self.send_header("ETag", etag)
             self._common_headers()
             for key, value in resp.headers.items():
                 self.send_header(key, value)
