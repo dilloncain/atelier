@@ -550,3 +550,6 @@ button.busy svg { animation: spin 1s linear infinite; }
 .seg a.seg-link:hover { color: var(--paper); text-decoration: none; }
 .seg a.seg-link[aria-pressed="true"] { background: var(--raised); color: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
 .page-head > .seg { margin-left: auto; }
+.notice-bar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; padding: 12px 14px; border-radius: var(--r-m);
+  background: rgba(210, 166, 74, .1); border: 1px solid rgba(210, 166, 74, .3); color: var(--paper); font-size: var(--step--1); }
+.notice-bar svg { width: 18px; height: 18px; flex: none; color: var(--gilt-hi); }
