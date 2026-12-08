@@ -148,6 +148,19 @@ def register(r: Router, app: "App") -> None:
         app.monitor.invalidate_object_info()
         return {"ok": True, "removed": removed}
 
+    @r.get("/api/models/atelier")
+    def atelier_downloads(_req: Request):
+        from ..models.recommended import groups
+        return {"groups": groups(app)}
+
+    @r.post("/api/models/atelier/delete")
+    def atelier_delete(req: Request):
+        from ..models.recommended import delete_many
+        result = delete_many(app, req.json_object().get("items") or [])
+        if result["errors"] and not result["removed"]:
+            raise ApiError(400, "; ".join(result["errors"][:3]))
+        return {"ok": True, **result}
+
     @r.get("/api/models/duplicates")
     def duplicates(_req: Request):
         return app.library.duplicates()
