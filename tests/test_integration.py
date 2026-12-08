@@ -436,3 +436,26 @@ class VideoTest(unittest.TestCase):
         self.assertIn("WanImageToVideo", types)
         self.assertTrue(all(k.isdigit() for k in g))
         self.assertEqual(len(stages), 3)
+
+
+class EnhanceTest(unittest.TestCase):
+    def setUp(self):
+        self.env = Env(step_delay=0.01)
+        self.env.wait_online()
+
+    def tearDown(self):
+        self.env.close()
+
+    def test_needs_model_then_rewrites_without_image(self):
+        code, r = self.env.post("/api/describe/enhance", {"prompt": "a fox in snow", "target": "t2v"})
+        self.assertEqual((code, r.get("code")), (409, "setup"))
+        te = self.env.comfy_root / "models" / "text_encoders"
+        te.mkdir(parents=True, exist_ok=True)
+        write_safetensors(te / "qwen3.5_2b_bf16.safetensors", {"x": ("F16", [1])})
+        self.env.post("/api/models/refresh", {})
+        code, r = self.env.post("/api/describe/enhance", {"prompt": "a fox in snow", "target": "t2v"})
+        self.assertEqual(code, 200, r)
+        self.assertTrue(r["prompt"])
+        graph = list(self.env.mock.prompts.values())[-1]["prompt"]
+        self.assertNotIn("1", graph)  # no LoadImage for text-only
+        self.assertIn("a fox in snow", graph["3"]["inputs"]["prompt"])

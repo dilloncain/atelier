@@ -512,3 +512,31 @@ class CivArchiveTest(unittest.TestCase):
         s = civitai_summary(civarchive_record(self.sample(platform="tensorart"), self.SHA))
         self.assertEqual(s["source_label"], "Tensor.Art")
         self.assertIsNone(civarchive_record({"status": "error"}, self.SHA))
+
+
+class TagSortTest(unittest.TestCase):
+    CATS = {"hatsune_miku": "character", "vocaloid": "copyright", "wlop": "artist", "long_hair": "general",
+            "smile": "general", "school_uniform": "general", "outdoors": "general", "sword": "general",
+            "absurdres": "meta", "1girl": "general", "solo": "general"}
+
+    def sort(self, text, style="booru"):
+        from atelier.tagsort import sort_prompt
+        return sort_prompt(text, self.CATS.get, style)
+
+    def test_booru_order_keeps_syntax(self):
+        r = self.sort("outdoors, (smile:1.2), sword, vocaloid, <lora:x:0.8>, hatsune miku, school_uniform, "
+                      "1girl, masterpiece, best quality, long hair, solo, wlop, embedding:EasyNegative")
+        self.assertEqual(r["text"], "masterpiece, best quality, 1girl, solo, hatsune miku, vocaloid, wlop, long hair, "
+                                    "school_uniform, (smile:1.2), sword, outdoors, <lora:x:0.8>, embedding:EasyNegative")
+        self.assertEqual(r["groups"][0]["group"], "quality")
+
+    def test_pony_scores_first_and_break_segments(self):
+        r = self.sort("1girl, rating_safe, score_9, score_8_up, source_anime, smile", "pony")
+        self.assertTrue(r["text"].startswith("score_9, score_8_up, source_anime, rating_safe, 1girl"))
+        r = self.sort("smile, 1girl BREAK outdoors, masterpiece")
+        self.assertEqual(r["text"], "1girl, smile\nBREAK\nmasterpiece, outdoors")
+
+    def test_detect_style(self):
+        from atelier.tagsort import detect_style
+        self.assertEqual(detect_style("ponyDiffusionV6XL.safetensors"), "pony")
+        self.assertEqual(detect_style("wai-illustrious.safetensors", "masterpiece, best quality"), "booru")
