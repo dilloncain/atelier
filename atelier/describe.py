@@ -69,6 +69,21 @@ VLM_DOWNLOADS = [
 ]
 VLM_NAME = re.compile(r"qwen3[._-]?5|qwen3[._-]?vl|qwen2[._-]?5[._-]?vl|gemma[._-]?[34]", re.I)
 
+ENHANCE = {
+    "t2v": ("Rewrite the idea below as a prompt for the Wan 2.2 text-to-video model. Write one paragraph of 60 to 110 "
+            "words in English: the subject and what they look like, what moves and how, the setting, the lighting and "
+            "mood, and the camera (shot size and movement). Keep every detail the user gave and add only what makes "
+            "the shot clearer. Output only the prompt.\n\nIdea: {prompt}"),
+    "i2v": ("The image is the first frame of a short video. Rewrite the idea below as a prompt for the Wan 2.2 "
+            "image-to-video model: one paragraph of 40 to 90 words in English that says what moves, how it moves and "
+            "how the camera moves, mentioning the subject briefly so the motion is clear. Don't describe details "
+            "that stay still at length. Keep every detail the user gave. Output only the prompt.\n\nIdea: {prompt}"),
+    "image": ("Rewrite the idea below as a detailed prompt for an image generator: concise comma-separated phrases "
+              "covering the subject, appearance, clothing, pose, setting, lighting, colours, composition and style. "
+              "Keep every detail and any tags the user gave, in the same style they used. Output only the prompt."
+              "\n\nIdea: {prompt}"),
+}
+
 INSTRUCTIONS = {
     "prompt": ("Write a prompt that would recreate this image with an image generator. Describe the subject, "
                "their appearance, clothing, pose and expression, the setting, lighting, colours, composition, "
@@ -290,7 +305,7 @@ class Describer:
         return res
 
     # ------------------------------------------------------------------ describe (ComfyUI)
-    def describe(self, comfy_image: str, *, model: str, instruction: str, max_length: int = 512,
+    def describe(self, comfy_image: str | None, *, model: str, instruction: str, max_length: int = 512,
                  seed: int = 0, legacy: bool = False) -> dict[str, Any]:
         if not self.app.monitor.online:
             raise DescribeError("ComfyUI isn't running.", "comfy_offline")
@@ -302,18 +317,19 @@ class Describer:
             "sampling_mode.presence_penalty": 0.0, "sampling_mode.seed": int(seed),
             "thinking": False, "use_default_template": True,
         }
-        gen["image" if legacy else "images.image1"] = ["1", 0]
-        graph = {
-            "1": {"class_type": "LoadImage", "inputs": {"image": comfy_image}},
+        graph: dict[str, Any] = {
             "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": model, "type": "stable_diffusion"}},
             "3": {"class_type": node, "inputs": gen},
             "4": {"class_type": "PreviewAny", "inputs": {"source": ["3", 0]}},
         }
+        if comfy_image:
+            gen["image" if legacy else "images.image1"] = ["1", 0]
+            graph["1"] = {"class_type": "LoadImage", "inputs": {"image": comfy_image}}
         from .comfy.client import ComfyError
         try:
             result = self.app.comfy.submit(graph, client_id=f"atelier-describe-{uuid.uuid4().hex[:8]}")
         except ComfyError as exc:
-            if not legacy and ("images" in exc.message or "TextGenerateV2" in exc.message):
+            if not legacy and comfy_image and ("images" in exc.message or "TextGenerateV2" in exc.message):
                 return self.describe(comfy_image, model=model, instruction=instruction, max_length=max_length,
                                      seed=seed, legacy=True)
             raise DescribeError(exc.message) from exc
