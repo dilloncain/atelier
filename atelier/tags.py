@@ -112,6 +112,19 @@ class TagIndex:
             })
         return out
 
+    def category(self, name: str) -> str | None:
+        """Danbooru category of an exact tag (or alias), or None if the tag list doesn't know it."""
+        q = name.strip().lower().replace(" ", "_")
+        if not q:
+            return None
+        with self._lock:
+            self._load()
+            keys, tags = self._keys, self._tags
+        i = bisect.bisect_left(keys, (q, -1))
+        if i < len(keys) and keys[i][0] == q:
+            return CATEGORIES.get(tags[keys[i][1]].category, "general")
+        return None
+
     @property
     def size(self) -> int:
         with self._lock:
