@@ -20,15 +20,6 @@ export const modelPreviewUrl = (kind, name) => `/api/models/preview?kind=${encod
 /** "embedding:name" for an embeddings-folder entry (subfolders kept, extension dropped). */
 export function embeddingToken(m) { return "embedding:" + m.display.replace(/\.(safetensors|pt|bin|pth|ckpt)$/i, ""); }
 /** Negative embeddings are named that way almost always (EasyNegative, badhandv4, lazyneg, …). */
-const NEG_RE = /neg|bad|worst|ugly|deformed|lowres/i, POS_RE = /pos(itive)?|good|quality|detail|aesthetic/i;
-// The file name decides first: one Civitai page often holds both a positive and a negative embedding.
-export function looksNegative(m) {
-  const file = (m.display || m.file || "").split(/[\\/]/).pop();
-  if (NEG_RE.test(file)) return true;
-  if (POS_RE.test(file)) return false;
-  return NEG_RE.test(m.civitai?.model_name || "");
-}
-
 export function openInCreate(patch) {
   store.pendingCreate = patch;
   if (location.hash.startsWith("#/create") || location.hash === "" || location.hash === "#/") emit("create:load", patch);
