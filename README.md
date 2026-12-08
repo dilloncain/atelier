@@ -1,0 +1,181 @@
+# Atelier
+
+**An all-in-one studio for ComfyUI on Windows.** *Made by dcain.*
+
+![Atelier's Create page](docs/create.jpg)
+
+Atelier is an all-in-one studio for ComfyUI on Windows. It:
+
+- starts and watches ComfyUI,
+- keeps your models organised and downloads new ones from Civitai and Hugging Face,
+- generates images from a calm, focused screen,
+- keeps every image in a searchable gallery,
+- sets up the Krita AI Diffusion plugin so Krita uses the same ComfyUI and models.
+
+ComfyUI stays the engine. Atelier is the studio around it. You can still open ComfyUI's own node editor whenever you want, and Krita connects to that same server.
+
+## Download
+
+Get **`Atelier-x.y.z.zip`** from the [latest release](https://github.com/dilloncain/atelier/releases/latest). Right-click the zip, choose **Properties → Unblock → OK**, then extract it anywhere (for example `C:\AI\Atelier`).
+
+You need Windows 10 or 11, an NVIDIA GPU is best, and Chrome or Edge for the app window. If you don't have ComfyUI yet, setup can install it.
+
+| | |
+|---|---|
+| ![Image to prompt](docs/describe.jpg) | ![Library](docs/library.jpg) |
+| ![Gallery](docs/gallery.jpg) | |
+
+## First-time setup
+
+**If Windows blocks the launchers** (Smart App Control or "Windows protected your PC"): that happens because the zip came from the internet and the `.bat` files aren't code-signed. Right-click the downloaded zip, choose **Properties**, tick **Unblock**, press OK, then extract it again. See `START HERE.txt`.
+
+
+Run **`Setup Atelier.bat`** once. It asks how you want to connect ComfyUI:
+
+1. **I already have ComfyUI**: setup searches your drives and lists what it finds; if it isn't listed, a folder picker opens. Choose the folder that contains ComfyUI's `main.py` (for the portable build, the `ComfyUI_windows_portable` folder also works). Atelier uses that ComfyUI and its Python.
+2. **Install ComfyUI for me**: setup downloads the official ComfyUI Windows portable build for your GPU (about 2 GB; it includes Python and PyTorch) into this folder. It can also add the extra nodes the Krita plugin needs.
+3. **Skip**: you can set it later in **Settings → Locate ComfyUI → Find it for me**.
+
+You can run setup again at any time to switch to a different ComfyUI.
+
+You'll also need at least one model. Use **Library → Find on Civitai** to get one.
+
+## Starting it
+
+Double-click **`Atelier.bat`**. Atelier starts quietly in the background and opens in its own window (an app window from Chrome or Edge, with no tabs or address bar). If ComfyUI isn't running, Atelier starts it for you.
+
+- To put a shortcut on your desktop, go to **System → Desktop shortcut**.
+- Closing the window doesn't stop anything. Double-click the shortcut again to reopen it instantly.
+- To shut Atelier down, use **System → Quit Atelier** or run `Stop Atelier.bat`. ComfyUI keeps running unless you turn on **Settings → Stop ComfyUI when Atelier quits**.
+- `Atelier (console).bat` runs Atelier with its log visible in a console window. Use it if something goes wrong.
+
+Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
+
+## Create
+
+- **Model**: pick a checkpoint or a Z-Image model. Atelier then applies the right sampler, scheduler, steps, CFG and size for it. Press *Undo* in the toast to keep your old values. The bookmark icon saves your current settings as that model's defaults.
+- **LoRAs**: matching LoRAs are listed first. Ones that don't fit the model are flagged. If Atelier knows a LoRA's trigger words, they appear as chips: click a chip to add or remove that word.
+- **Prompt**:
+  - Type and get Danbooru tag suggestions.
+  - **Ctrl+↑ / Ctrl+↓** changes the weight of the tag under the cursor.
+  - The **Tags** view shows every tag as a chip:
+    - Click a chip to switch it off. It stays in the prompt as `#tag`.
+    - Scroll over it, or press +/−, to change its weight.
+    - Drag chips to reorder them.
+    - Right-click a chip to add it to your favourites.
+  - The toolbar holds:
+    - **Favourite tags and prompts**
+    - **Styles**: they stack, and `{prompt}` marks where your text goes
+    - **Snippets**: type `@name`
+    - **Wildcards**: `__name__` picks a random line from a text file
+    - **History**: every generation is kept, and you can star entries
+    - **Recipes**: a whole setup saved under a name
+    - **Preview**: the exact prompt that will be sent
+  - Inline random choices: `{red|blue}`, `{2$$a|b|c}`, `{1-3$$a|b|c|d}`, and weighted `{3::often|1::rarely}`.
+  - The **×** in the corner of each prompt box clears it (with Undo).
+  - *Quality tags* and *Standard negative* add each model's recommended prefix and negative. Switch them off to write your own.
+- **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here.
+- **Hi-res fix**: renders, then upscales and refines, using an upscale model or a fast latent upscale.
+- **Compare grid**: tries several values of CFG, steps, sampler, LoRA strength and more side by side, all with the same seed.
+- **Generate** with **Ctrl+Enter**. **Esc** stops the current image. The gilt frame around the canvas fills as the image renders. Results collect in the strip below, and each one offers *Reuse settings*, *Vary*, *Image to image*, *Upscale*, *Krita* and *Lock seed*.
+
+Every image Atelier makes carries its full settings inside the PNG. *Reuse settings* also reads images made in ComfyUI and A1111-style tools.
+
+## Image to prompt
+
+Drop or paste a picture (or use **Image to prompt** on any Gallery image) and press **Read prompt**.
+
+- **Tags** lists Danbooru tags with how confident the tagger is. The sliders set how many tags you keep, and clicking a tag leaves it out. The first time, **Set up tagger** downloads the WD EVA02-Large tagger (1.3 GB) and adds the small `timm` package to ComfyUI's Python.
+- **Description** writes a prompt or a description with a vision model that ComfyUI runs itself. Download one of the listed Qwen3.5 models the first time. ComfyUI must be running.
+- **Use in Create** replaces your prompt, **Add to Create prompt** appends to it, and **Remix this image** opens it in Image to image with the new prompt.
+
+## Library
+
+- Lists every model folder ComfyUI uses.
+- **Identify** hashes a file and looks up its exact match on Civitai. This fetches the real name, base model, trigger words and a preview.
+- **Find on Civitai** searches and downloads. Files you already have show *In library*.
+- **Paste a link** accepts:
+  - a Civitai model link,
+  - a Hugging Face file link,
+  - any direct https link.
+- Downloads resume after interruptions and are verified against their published SHA-256. Duplicates are caught before and after downloading.
+- **Use models from other apps** finds model folders from Automatic1111, Forge, Stability Matrix, SwarmUI, Fooocus or another ComfyUI and links them, without copying, through ComfyUI's `extra_model_paths.yaml` (so ComfyUI and Krita see them too).
+- Civitai versions in **Early Access** are marked; they need unlocking on Civitai before they can be downloaded.
+- **Duplicates** lists identical files, with *Delete this copy* buttons. Everything you delete goes to the Recycle Bin.
+
+## Gallery
+
+Everything in ComfyUI's output folder appears here: images from Atelier, ComfyUI and Krita.
+
+- Search by prompt, model or LoRA.
+- Mark favourites (press **F** in the viewer).
+- Group images into boards.
+- Multi-select with **Ctrl/Shift-click**.
+- Use the arrow keys in the viewer.
+
+## Krita
+
+This page checks and fixes, one click each:
+
+- Krita is installed.
+- The AI Diffusion plugin is in the right folder and switched on.
+- The plugin points at Atelier's ComfyUI.
+- The custom nodes it needs are loaded.
+- Which models each architecture still needs. Missing ones download from their official sources.
+
+Close Krita before applying fixes: Krita rewrites its settings when it exits.
+
+## System and Settings
+
+- **System** shows:
+  - ComfyUI's state, VRAM and RAM,
+  - a health check (with one-click fixes),
+  - the live log.
+- **Settings**:
+  - Your Civitai and Hugging Face keys are encrypted with your Windows account (DPAPI).
+  - ComfyUI options: auto-start, auto-restart after crashes, and re-applying Atelier's fix for ComfyUI issue #14365 after updates.
+  - Live preview quality, output folder, tag suggestions and download behaviour.
+
+## Updates
+
+Atelier checks this repository's Releases twice a day. When a new version is out, an **Update** badge appears in the top bar. **Settings → Updates** lets you choose:
+
+- **Tell me** (the default)
+- **Install it automatically**: waits until nothing is generating or downloading
+- **Don't check**
+
+Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is checked before anything changes. Your `data\` folder (settings, keys, history, boards), `logs\` and a ComfyUI installed inside the Atelier folder are never touched. Replaced files are backed up in `data\updates\`.
+
+## Where things live
+
+| What | Where |
+| --- | --- |
+| Atelier settings, history, styles, snippets, recipes, favourites, boards | `data\` inside the Atelier folder |
+| Wildcards (one option per line) | `data\wildcards\*.txt` |
+| Atelier and ComfyUI logs | `logs\` |
+| Generated images | `<ComfyUI>\output\atelier\<date>\` |
+| Model info and previews | next to each model, as `<name>.civitai.info` and `<name>.preview.jpg` |
+
+## For developers
+
+- **Code**: standard-library Python 3.10+, no dependencies. The UI is plain ES modules with no build step.
+- **Releasing**: bump `__version__` in `atelier/__init__.py` and `pyproject.toml`, add a CHANGELOG entry, run `python tools/make_release.py`, then create a GitHub Release tagged `v<version>` with `dist/Atelier-<version>.zip` and `dist/SHA256SUMS.txt` attached.
+- **Tests**:
+  - `python -m pytest`: unit and integration tests against a mock ComfyUI.
+  - `python -m tests.ui.smoke`: browser smoke test. Needs Playwright.
+- **Layout**:
+  - `atelier/app.py` wires the services.
+  - `atelier/api/` holds the HTTP routes.
+  - `atelier/comfy/` is the ComfyUI client, monitor, supervisor, workflow builder, doctor and patches.
+  - `atelier/models/` covers the library, hashing, Civitai, Hugging Face and downloads.
+  - `web/` is the UI.
+- **Security**:
+  - Atelier binds to 127.0.0.1 and checks the Host header.
+  - Every state-changing request needs an `X-Atelier` header, and requests from foreign origins are rejected. This stops websites from driving it.
+  - Secrets never leave the machine.
+
+## License
+
+Atelier is released under the [MIT License](LICENSE), © 2026 dcain.
+
+Icons are from [Lucide](https://lucide.dev) (ISC). The fonts are Zen Kaku Gothic New and Shippori Mincho (SIL OFL); see `web/fonts/LICENSES.txt`. ComfyUI, the Krita plugin, the tagger and any models you download keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Atelier isn't affiliated with ComfyUI, Krita, Civitai or Hugging Face.

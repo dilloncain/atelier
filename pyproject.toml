@@ -1,0 +1,21 @@
+[project]
+name = "atelier"
+version = "1.2.0"
+description = "An all-in-one studio for ComfyUI: launch it, manage models, generate, and hand off to Krita."
+authors = [{ name = "dcain" }]
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []   # standard library only
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+extend-exclude = ["tests/fixtures"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E741"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--ignore=tests/ui"

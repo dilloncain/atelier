@@ -1,0 +1,86 @@
+# Changelog
+
+## 1.2.0 — 2026-12-08
+
+### New
+- **Updates from GitHub.** Atelier checks its GitHub Releases twice a day and shows an Update badge in the top bar when a new version is out. Settings → Updates has *Tell me* (default), *Install it automatically* (waits until nothing is generating or downloading) and *Don't check*, plus Check now and Install.
+  - It downloads only from the configured GitHub repository and checks the SHA-256 before changing anything. Your settings, keys, gallery and logs (`data\`, `logs\`) and a ComfyUI inside the Atelier folder are never touched.
+  - Every replaced file is backed up in `data\updates\`. Atelier restarts itself and the window reloads.
+- Released under the MIT License. Third-party pieces are listed in `THIRD_PARTY_NOTICES.md`.
+
+## 1.1.1 — 2026-12-08
+
+### Changed
+- `<lora:name:…>` tags in a prompt also match a LoRA by its Civitai name, so `<lora:mge-monster-girls:0.5>` finds `MGE_V70_IL_-_Final_-_R4.safetensors`. Spaces, dashes and underscores don't matter.
+- Finding ComfyUI: paste any path in or around it — its folder, `main.py`, `run_nvidia_gpu.bat`, its `python.exe`, even a model file — in Find ComfyUI, the Settings field, or setup. Quotes from Explorer's "Copy as path" are fine.
+
+## 1.1.0 — 2026-12-07
+
+### New
+- **Image to prompt** page: read a prompt back out of any picture.
+  - *Tags*: Danbooru tags from the WD EVA02-Large tagger v3, with confidence scores, adjustable thresholds and click-to-exclude.
+  - *Description*: a written prompt or description from a vision model (Qwen3.5, Qwen3-VL or Gemma), run by ComfyUI's built-in Generate Text node.
+  - Send the result to Create, add it to the current prompt, or remix the image with it. Also available from the Gallery and from any result.
+- **Clear buttons** on the prompt and negative prompt, with Undo.
+- **Find ComfyUI**: Settings → Locate ComfyUI searches your drives and lists every install it finds (version, type, model count). Setup does the same search before asking for a folder.
+- **Use models from other apps**: Library finds model folders from Automatic1111, Forge, Stability Matrix, SwarmUI, Fooocus, InvokeAI and other ComfyUI installs, and links them through ComfyUI's `extra_model_paths.yaml` — no copying. Atelier's library also reads that file now.
+- Civitai: versions in **Early Access** are marked, cards default to the newest public version, and a refused download says why and offers the Civitai page. Generic file names like `LoRA.safetensors` are renamed after the model so they can't collide.
+- A1111-style `<lora:name:0.8>` tags in a pasted prompt now load the LoRA (if installed) instead of being sent as text. Missing LoRAs and `embedding:` files are reported.
+
+### Fixed
+- After loading settings (history, recipes, Reuse settings), typing in the prompt box didn't reach the generator, so it used the previously loaded prompt.
+- The compare grid failed when varying LoRA strength.
+
+## 1.0.1 — 2026-12-07
+
+### New
+- **Setup Atelier.bat**: first-time setup that either points Atelier at a ComfyUI you already have (folder picker) or downloads the official ComfyUI Windows portable build for your GPU, optionally with the nodes the Krita plugin needs.
+- Works with ComfyUI portable's embedded Python, so a PC without its own Python install can run Atelier.
+- A PDF user guide (`Atelier Guide.pdf`).
+
+### Fixed
+- Images failed to save with "The directory name is invalid": the `%date:…%` folder name is now filled in by Atelier, since ComfyUI's server doesn't expand it.
+- Atelier's calls to ComfyUI on this PC no longer go through a system proxy, if one is set.
+
+## 1.0.0 — 2026-12-07
+
+First release of Atelier. It replaces Comfy Companion.
+
+### New
+- **ComfyUI management**:
+  - Atelier starts, stops and restarts ComfyUI, and adopts one that is already running.
+  - It restarts ComfyUI after a crash and shows the live log.
+  - A health check covers patches, preview decoders, custom-node import failures, disk space, the Civitai key, git state and Krita.
+- **Automatic repair**: ComfyUI issue #14365 broke generation after the first image. Atelier keeps its fix as a patch and re-applies it, with a backup, when a ComfyUI update overwrites it.
+- **Create**:
+  - Recommended per-model settings (v-pred, SDXL, SD 1.5, Z-Image), with Undo.
+  - LoRA compatibility checks and trigger-word chips.
+  - Image to image and upscale modes.
+  - Hi-res fix.
+  - X/Y compare grids.
+  - Live previews inside a progress frame.
+  - A session strip.
+- **Prompt tools**:
+  - Tag autocomplete.
+  - Chip view: switch tags off, re-weight and reorder them.
+  - Weight shortcuts.
+  - Favourite tags and prompts, stackable styles, `@snippets`, `__wildcards__`, inline random choices.
+  - Starred history, recipes, and a preview of the final prompt.
+- **Library**:
+  - Identifies models by SHA-256 against Civitai.
+  - Civitai search and download, with links from Civitai, Hugging Face or any https URL.
+  - Downloads resume and are verified.
+  - Exact-duplicate detection, plus rename and delete (to the Recycle Bin).
+- **Gallery**:
+  - Indexed output folder with search, favourites, boards and multi-select.
+  - A viewer with full metadata (Atelier, ComfyUI and A1111 formats).
+- **Krita**:
+  - Checks and one-click fixes for the AI Diffusion plugin: install, enable, point at ComfyUI, and download missing models with verification.
+  - Opens a Gallery image in Krita.
+
+### Fixed (compared with Comfy Companion)
+- Civitai search now sends your search text. It was being dropped.
+- Duplicate detection uses file hashes instead of "same size within 2 MB", which flagged different LoRAs.
+- The ComfyUI proxy no longer bypasses ComfyUI's cross-site protection.
+- The gallery no longer disappears when ComfyUI restarts. It reads the output folder, not ComfyUI's memory.
+- Krita plugin settings are written where the plugin actually reads them (`%APPDATA%\krita\ai_diffusion\settings.json`).

@@ -1,0 +1,21 @@
+ATELIER - START HERE
+====================
+
+Before you unzip:
+  Windows marks files downloaded from the internet (including from Discord or email).
+  Smart App Control then blocks the .bat launchers inside, because they aren't code-signed.
+
+  1. Right-click the Atelier zip file you downloaded, choose Properties.
+  2. At the bottom of the General tab, tick "Unblock", then OK.
+  3. Now extract the zip (for example to C:\AI\Atelier).
+
+Already extracted it and got blocked?
+  Delete the extracted folder, do steps 1-3 above, and extract again.
+  (Or open PowerShell in the Atelier folder and run:
+     Get-ChildItem -Recurse | Unblock-File )
+
+Then:
+  1. Run "Setup Atelier.bat" once to connect or install ComfyUI.
+  2. Run "Atelier.bat" to start.
+
+The full guide is "Atelier Guide.pdf". Atelier is made by dcain.

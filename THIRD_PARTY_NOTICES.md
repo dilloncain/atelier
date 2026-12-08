@@ -1,0 +1,28 @@
+# Third-party notices
+
+Atelier itself is MIT-licensed (see `LICENSE`). It bundles a few small third-party pieces, and it downloads or works with other software that keeps its own license.
+
+## Bundled with Atelier
+
+| Component | Where | License |
+|---|---|---|
+| Lucide icons | `web/js/icon-data.js` | ISC, Copyright (c) Lucide Contributors. https://lucide.dev/license |
+| Zen Kaku Gothic New font | `web/fonts/` | SIL Open Font License 1.1, Copyright 2022 The Zen Project Authors |
+| Shippori Mincho font | `web/fonts/` | SIL Open Font License 1.1, Copyright the Shippori Mincho Project Authors |
+
+The full font license text is in `web/fonts/LICENSES.txt`.
+
+ISC License (Lucide):
+
+> Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+## Not bundled: used or downloaded separately
+
+Atelier doesn't include any of these. It talks to them, or downloads them only when you choose to. Each keeps its own license:
+
+- **ComfyUI** (GPL-3.0). Atelier controls it over its local HTTP API. Setup can download the official portable build from ComfyUI's GitHub releases.
+- **Krita AI Diffusion nodes** (GPL-3.0). Setup can install them into ComfyUI.
+- **WD EVA02-Large Tagger v3** by SmilingWolf (Apache-2.0), downloaded from Hugging Face for "Image to prompt".
+- **timm** (Apache-2.0) and **PyTorch** (BSD-style), installed into ComfyUI's Python for the tagger.
+- **Qwen3.5 models** (Apache-2.0), Comfy-Org repacks downloaded from Hugging Face.
+- **Models from Civitai or Hugging Face.** Each model has its own license and usage terms, set by its creator. You're responsible for following them.
