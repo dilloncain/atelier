@@ -94,7 +94,8 @@ class MockComfy:
             "VAELoader": {"vae_name": [self._list("vae")]},
             "UpscaleModelLoader": {"model_name": [self._list("upscale_models")]},
         }
-        known_extra = {"IPAdapterModelLoader", "IPAdapter", "InpaintPreprocessor", "DepthAnythingV2Preprocessor",
+        known_extra = {"Wan22ImageToVideoLatent", "WanImageToVideo", "CreateVideo", "SaveVideo",
+                       "IPAdapterModelLoader", "IPAdapter", "InpaintPreprocessor", "DepthAnythingV2Preprocessor",
                        "ETN_LoadImageCache", "ETN_SaveImageCache", "ETN_Translate", "INPAINT_LoadFooocusInpaint",
                        "INPAINT_ShrinkMask", "INPAINT_StabilizeMask", "INPAINT_ColorMatch"}
         if node in lists:
@@ -141,6 +142,15 @@ class MockComfy:
                         self._broadcast(cid, struct.pack(">II", 1, 1) + TINY_JPEG)
                 if node["class_type"] == "PreviewAny":
                     out = {"text": ["a mountain lake at sunrise, soft light, watercolor"]}
+                    outputs[nid] = out
+                    self._broadcast(cid, {"type": "executed", "data": {"node": nid, "output": out, "prompt_id": pid}})
+                if node["class_type"] == "SaveVideo":
+                    sub, _, base = node["inputs"]["filename_prefix"].rpartition("/")
+                    self.counter += 1
+                    fname = f"{base}_{self.counter:05d}_.mp4"
+                    (self.output / sub).mkdir(parents=True, exist_ok=True)
+                    (self.output / sub / fname).write_bytes(b"\0\0\0\x18ftypmp42" + b"\0" * 64)
+                    out = {"images": [{"filename": fname, "subfolder": sub, "type": "output"}], "animated": [True]}
                     outputs[nid] = out
                     self._broadcast(cid, {"type": "executed", "data": {"node": nid, "output": out, "prompt_id": pid}})
                 if node["class_type"] == "SaveImage":
@@ -243,7 +253,9 @@ class MockComfy:
                              "LoraLoaderModelOnly", "ModelSamplingAuraFlow", "CLIPTextEncode", "EmptyLatentImage",
                              "EmptySD3LatentImage", "KSampler", "VAEDecode", "VAEEncode", "SaveImage", "LoadImage",
                              "ImageScale", "ImageScaleBy", "UpscaleModelLoader", "ImageUpscaleWithModel",
-                             "LatentUpscale", "CLIPSetLastLayer", "RepeatImageBatch", "TextGenerateV2", "PreviewAny"}
+                             "LatentUpscale", "CLIPSetLastLayer", "RepeatImageBatch", "TextGenerateV2", "PreviewAny",
+                             "ModelSamplingSD3", "Wan22ImageToVideoLatent", "WanImageToVideo", "EmptyHunyuanLatentVideo",
+                             "KSamplerAdvanced", "CreateVideo", "SaveVideo"}
                     errors = {nid: {"class_type": n_["class_type"], "errors": [{"message": "Unknown node"}]}
                               for nid, n_ in graph.items() if n_["class_type"] not in known}
                     for nid, n_ in graph.items():  # validate links

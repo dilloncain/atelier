@@ -8,7 +8,7 @@ import time
 import unittest
 import urllib.request
 
-from tests.helpers import Env
+from tests.helpers import Env, write_safetensors
 
 
 def wait_for(fn, timeout=10.0, interval=0.05):
@@ -392,3 +392,47 @@ class DescribeTest(unittest.TestCase):
         st, data = self.env.post("/api/describe/tags", {"image": "atelier/t.png"})
         self.assertEqual(st, 409)
         self.assertEqual(data.get("code"), "setup")
+
+
+class VideoTest(unittest.TestCase):
+    def setUp(self):
+        self.env = Env(step_delay=0.01)
+        self.env.wait_online()
+
+    def tearDown(self):
+        self.env.close()
+
+    def test_status_build_and_generate(self):
+        from atelier.video import FILES, VideoRequest, build
+        _, st = self.env.get("/api/video/status")
+        self.assertFalse(st["models"]["wan22_5b"]["modes"]["t2v"]["ready"])
+        code, r = self.env.post("/api/video/generate", {"mode": "t2v", "model": "wan22_5b", "positive": "a cat"})
+        self.assertEqual(code, 409)
+        self.assertIn("Download", r["error"])
+        m = self.env.comfy_root / "models"
+        for k in ("ti2v5b", "vae22", "umt5"):
+            f = FILES[k]
+            (m / f.kind).mkdir(parents=True, exist_ok=True)
+            write_safetensors(m / f.kind / f.name, {"x": ("F16", [1])})
+        self.env.post("/api/models/refresh", {})
+        self.assertTrue(self.env.get("/api/video/status")[1]["models"]["wan22_5b"]["modes"]["t2v"]["ready"])
+        code, res = self.env.post("/api/video/generate", {"mode": "t2v", "model": "wan22_5b", "positive": "a cat", "seconds": 2})
+        self.assertEqual(code, 200, res)
+        self.assertEqual(res["frames"], 49)
+        deadline = time.time() + 20
+        items = []
+        while time.time() < deadline and not items:
+            items = self.env.get("/api/video/list")[1]["items"]
+            time.sleep(0.2)
+        self.assertTrue(items and items[0]["id"].endswith(".mp4"))
+        self.assertEqual(items[0]["meta"]["mode"], "t2v")
+        self.assertEqual(self.env.get(f"/api/video/file?id={items[0]['id']}")[1][:4], b"\0\0\0\x18")
+        # 14B i2v graph: two experts, 4-step LoRAs, WanImageToVideo feeding the conditioning
+        g, stages = build(VideoRequest(mode="i2v", model="wan22_14b", positive="x", image="a.png", steps=4, cfg=1,
+                                       shift=5, fast=True, seconds=5, fps=16), 1, "atelier/video/x")
+        types = [n["class_type"] for n in g.values()]
+        self.assertEqual(types.count("KSamplerAdvanced"), 2)
+        self.assertEqual(types.count("LoraLoaderModelOnly"), 2)
+        self.assertIn("WanImageToVideo", types)
+        self.assertTrue(all(k.isdigit() for k in g))
+        self.assertEqual(len(stages), 3)

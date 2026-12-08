@@ -482,3 +482,33 @@ class UpdaterUnitTest(unittest.TestCase):
             arc.write_bytes(bad.getvalue())
             with self.assertRaises(UpdateError):
                 up._apply(arc, "9.9.9")
+
+
+class CivArchiveTest(unittest.TestCase):
+    SHA = "704f6d660ecb66dab04d6d3729bcc9626b195172b733193ea7ab2395675758fe"
+
+    def sample(self, deleted=None, platform="civitai"):
+        return {"platform": platform, "model": {
+            "id": 1, "name": "Hanako", "type": "LORA", "deletedAt": deleted, "civitai_model_id": 1,
+            "civitai_model_version_id": 2, "trigger": ["1girl,Blue Archive (/Hanako/),Hair Pink,Hair Long,Green eyes,Halo"],
+            "images": [{"image_url": "https://example.com/a.webp", "type": "image"}],
+            "version": {"id": 2, "modelId": 1, "name": "v3", "baseModel": "Illustrious",
+                        "files": [{"name": "a.safetensors", "sha256": self.SHA}]}}}
+
+    def test_record_maps_to_civitai_shape(self):
+        from atelier.models.civitai import civarchive_record
+        from atelier.models.library import civitai_summary
+        s = civitai_summary(civarchive_record(self.sample(), self.SHA))
+        self.assertEqual((s["model_name"], s["base_model"], s["source_label"]), ("Hanako", "Illustrious", "Civitai"))
+        self.assertIn("Green eyes", s["trained_words"])
+        self.assertTrue(s["url"].startswith("https://civitai.com/models/1"))
+
+    def test_deleted_or_other_site_links_to_civarchive(self):
+        from atelier.models.civitai import civarchive_record
+        from atelier.models.library import civitai_summary
+        s = civitai_summary(civarchive_record(self.sample(deleted="2026-01-01"), self.SHA))
+        self.assertEqual(s["source_label"], "CivArchive")
+        self.assertIn("civarchive.com/sha256/", s["url"])
+        s = civitai_summary(civarchive_record(self.sample(platform="tensorart"), self.SHA))
+        self.assertEqual(s["source_label"], "Tensor.Art")
+        self.assertIsNone(civarchive_record({"status": "error"}, self.SHA))
