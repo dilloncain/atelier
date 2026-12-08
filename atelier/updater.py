@@ -1,0 +1,268 @@
+"""Updates from GitHub Releases.
+
+A release is a tag ``vX.Y.Z`` with one asset ``Atelier-X.Y.Z.zip`` (made by
+``tools/make_release.py``) and, ideally, ``SHA256SUMS.txt``. Atelier only ever
+downloads from ``https://api.github.com/repos/<update_repo>`` and the asset URLs
+GitHub returns, verifies the SHA-256 before touching anything, keeps a backup of
+every file it replaces, and never touches ``data/``, ``logs/`` or a ComfyUI
+installed inside the Atelier folder.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any
+
+from . import __version__, winutil
+from .models.netutil import NetError, get_json, open_url
+from .util import read_json, replace_with_retry, write_json_atomic
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .app import App
+
+log = logging.getLogger(__name__)
+
+PROTECTED = ("data/", "logs/", "ComfyUI_windows_portable/", "_deploy/")
+CHECK_EVERY = 12 * 3600
+MAX_ZIP = 200 * 1024 * 1024
+
+
+def parse_version(text: str) -> tuple[int, ...]:
+    m = re.search(r"(\d+(?:\.\d+)*)", text or "")
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
+def is_newer(remote: str, local: str = __version__) -> bool:
+    r, l = parse_version(remote), parse_version(local)
+    width = max(len(r), len(l))
+    return bool(r) and r + (0,) * (width - len(r)) > l + (0,) * (width - len(l))
+
+
+class UpdateError(Exception):
+    pass
+
+
+class Updater:
+    def __init__(self, app: "App") -> None:
+        self.app = app
+        self.dir = app.paths.data / "updates"
+        self.state_file = self.dir / "state.json"
+        self._lock = threading.Lock()
+        self.state: dict[str, Any] = read_json(self.state_file, {}) or {}
+        self.installing = False
+        self._stop = threading.Event()
+
+    # ------------------------------------------------------------------ status
+    def public(self) -> dict[str, Any]:
+        s = self.app.settings.current
+        latest = self.state.get("latest") or {}
+        return {"current": __version__, "mode": s.update_mode, "repo": s.update_repo,
+                "latest": latest or None, "available": bool(latest) and is_newer(latest.get("version", "")),
+                "checked_at": self.state.get("checked_at"), "error": self.state.get("error"),
+                "installing": self.installing, "last_installed": self.state.get("last_installed")}
+
+    def _save(self) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        write_json_atomic(self.state_file, self.state)
+
+    # ------------------------------------------------------------------ check
+    def check(self) -> dict[str, Any]:
+        repo = self.app.settings.current.update_repo.strip()
+        if not repo:
+            raise UpdateError("No update source set (Settings → Updates).")
+        try:
+            rel = get_json(f"https://api.github.com/repos/{repo}/releases/latest", timeout=20)
+        except NetError as exc:
+            msg = exc.message
+            if "Not found" in msg:
+                msg = f"No releases published yet at github.com/{repo}."
+            self.state.update(checked_at=time.time(), error=msg)
+            self._save()
+            raise UpdateError(msg) from exc
+        version = str(rel.get("tag_name") or rel.get("name") or "").lstrip("vV")
+        assets = rel.get("assets") or []
+        zip_asset = next((a for a in assets if re.fullmatch(r"Atelier-[\d.]+\.zip", a.get("name", ""), re.I)), None)
+        if not zip_asset:
+            zip_asset = next((a for a in assets if str(a.get("name", "")).lower().endswith(".zip")), None)
+        sums = next((a for a in assets if str(a.get("name", "")).upper().startswith("SHA256SUMS")), None)
+        digest = str((zip_asset or {}).get("digest") or "")
+        latest = {
+            "version": version, "tag": rel.get("tag_name"), "name": rel.get("name") or version,
+            "notes": (rel.get("body") or "")[:6000], "published": rel.get("published_at"),
+            "url": rel.get("html_url"), "prerelease": bool(rel.get("prerelease")),
+            "zip": {"name": zip_asset.get("name"), "url": zip_asset.get("browser_download_url"),
+                    "size": zip_asset.get("size"),
+                    "sha256": digest.split(":", 1)[1] if digest.startswith("sha256:") else None} if zip_asset else None,
+            "sums_url": sums.get("browser_download_url") if sums else None,
+        }
+        self.state.update(latest=latest, checked_at=time.time(), error=None)
+        self._save()
+        pub = self.public()
+        if pub["available"]:
+            self.app.bus.publish("update", pub)
+        return pub
+
+    # ------------------------------------------------------------------ install
+    def _expected_sha(self, latest: dict) -> str:
+        z = latest.get("zip") or {}
+        if z.get("sha256"):
+            return z["sha256"].lower()
+        if latest.get("sums_url"):
+            with open_url(latest["sums_url"], timeout=30) as resp:
+                text = resp.read(65536).decode("utf-8", "replace")
+            for line in text.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[-1].lstrip("*") == z.get("name"):
+                    return parts[0].lower()
+        raise UpdateError("The release has no checksum, so Atelier won't install it. "
+                          "Publish it with tools/make_release.py, which adds SHA256SUMS.txt.")
+
+    def install(self, restart: bool = True) -> dict[str, Any]:
+        with self._lock:
+            if self.installing:
+                raise UpdateError("An update is already being installed.")
+            self.installing = True
+        try:
+            latest = (self.state.get("latest") or {})
+            if not latest or not is_newer(latest.get("version", "")):
+                self.check()
+                latest = self.state.get("latest") or {}
+            if not is_newer(latest.get("version", "")):
+                raise UpdateError("You already have the latest version.")
+            z = latest.get("zip") or {}
+            url = str(z.get("url") or "")
+            if not url.startswith("https://github.com/") and not url.startswith("https://objects.githubusercontent.com/"):
+                raise UpdateError("The update's download link isn't a GitHub link, so it was refused.")
+            expected = self._expected_sha(latest)
+            self.app.bus.publish("update", {**self.public(), "installing": True, "message": "Downloading the update…"})
+            self.dir.mkdir(parents=True, exist_ok=True)
+            archive = self.dir / f"Atelier-{latest['version']}.zip"
+            h = hashlib.sha256()
+            size = 0
+            with open_url(url, timeout=120) as resp, open(archive, "wb") as out:
+                while chunk := resp.read(1 << 16):
+                    size += len(chunk)
+                    if size > MAX_ZIP:
+                        raise UpdateError("The update is unexpectedly large; refused.")
+                    h.update(chunk)
+                    out.write(chunk)
+            if h.hexdigest() != expected:
+                archive.unlink(missing_ok=True)
+                raise UpdateError("The download didn't match its checksum, so nothing was changed.")
+            backup = self._apply(archive, latest["version"])
+            self.state.update(last_installed={"version": latest["version"], "at": time.time(),
+                                              "from": __version__, "backup": str(backup)})
+            self._save()
+            log.info("Installed Atelier %s (backup of replaced files in %s)", latest["version"], backup)
+            self.app.bus.publish("update", {**self.public(), "installing": False, "restarting": restart,
+                                            "message": f"Atelier {latest['version']} installed. Restarting…"})
+            if restart:
+                threading.Timer(1.0, self._restart).start()
+            return {"ok": True, "version": latest["version"], "restarting": restart}
+        finally:
+            self.installing = False
+
+    def _apply(self, archive: Path, version: str) -> Path:
+        root = self.app.paths.root
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup = self.dir / f"backup-{__version__}-{stamp}"
+        with zipfile.ZipFile(archive) as zf:
+            names = [n for n in zf.namelist() if not n.endswith("/")]
+            if not any(PurePosixPath(n).name == "run_atelier.py" for n in names):
+                raise UpdateError("That zip doesn't look like an Atelier release.")
+            prefix = "Atelier/" if all(n.startswith("Atelier/") for n in names) else ""
+            plan: list[tuple[str, str]] = []
+            for n in names:
+                rel = n[len(prefix):]
+                p = PurePosixPath(rel)
+                if not rel or p.is_absolute() or ".." in p.parts or ":" in rel:
+                    raise UpdateError(f"Unsafe path in the update: {n}")
+                if rel.startswith(PROTECTED):
+                    continue
+                plan.append((n, rel))
+            # back up what will be replaced, then write the new files
+            for _n, rel in plan:
+                dst = root / rel
+                if dst.is_file():
+                    (backup / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(dst, backup / rel)
+            for n, rel in plan:
+                dst = root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dst.with_name(dst.name + ".atelier-new")
+                with zf.open(n) as src, open(tmp, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                replace_with_retry(tmp, dst)
+        (backup / "VERSION").parent.mkdir(parents=True, exist_ok=True)
+        (backup / "VERSION").write_text(f"{__version__} -> {version}\n", "utf-8")
+        return backup
+
+    def _restart(self) -> None:
+        """Start a fresh Atelier that waits for this one to exit, then shut down."""
+        root = self.app.paths.root
+        exe = winutil.pythonw_for(Path(sys.executable)) if winutil.IS_WINDOWS else Path(sys.executable)
+        cmd = [str(exe), str(root / "run_atelier.py"), "serve", "--quiet", "--wait-for-port",
+               "--port", str(self.app.port)]
+        try:
+            subprocess.Popen(cmd, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, close_fds=True, env=winutil.clean_env(),
+                             creationflags=winutil.creationflags(detached=True, new_group=True))
+        except OSError:
+            log.exception("Couldn't start the updated Atelier; start it again from its shortcut")
+        self.app.request_shutdown()
+
+    # ------------------------------------------------------------------ background
+    def start(self) -> None:
+        threading.Thread(target=self._loop, name="updater", daemon=True).start()
+
+    def _busy(self) -> bool:
+        try:
+            if self.app.jobs.active():
+                return True
+            return any(d.get("state") in ("queued", "downloading", "verifying") for d in self.app.downloads.list())
+        except Exception:
+            return True
+
+    def _loop(self) -> None:
+        if self._stop.wait(60):   # let startup settle first
+            return
+        while not self._stop.is_set():
+            mode = self.app.settings.current.update_mode
+            last = float(self.state.get("checked_at") or 0)
+            if mode != "off" and time.time() - last > CHECK_EVERY:
+                try:
+                    pub = self.check()
+                    if pub["available"] and mode == "auto":
+                        while self._busy() and not self._stop.wait(60):
+                            pass
+                        if not self._stop.is_set():
+                            self.install(restart=True)
+                except UpdateError as exc:
+                    log.info("Update check: %s", exc)
+                except Exception:
+                    log.exception("Update check failed")
+            if self._stop.wait(1800):
+                return
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+__all__ = ["Updater", "UpdateError", "is_newer", "parse_version", "sha256_file"]
