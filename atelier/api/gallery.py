@@ -31,7 +31,7 @@ def register(r: Router, app: "App") -> None:
             path = app.gallery.path_for(req.q("id") or "")
         except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "Image not found") from exc
-        resp = Response.send_file(path, cache="private, max-age=600",
+        resp = Response.send_file(path, cache="private, no-cache",
                                   download_name=path.name if req.q_bool("download") else None)
         return resp
 
@@ -42,7 +42,7 @@ def register(r: Router, app: "App") -> None:
         except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "Image not found") from exc
         t = app.thumbs.get(path, req.q_int("w", 384, 64, 1024))
-        return Response.send_file(t or path, cache="private, max-age=86400")
+        return Response.send_file(t or path, cache="private, no-cache")
 
     @r.get("/api/gallery/models")
     def models(_req: Request):

@@ -157,7 +157,7 @@ def register(r: Router, app: "App") -> None:
         entry = app.library.get(_kind(req.q("kind")), req.q("name") or "")
         if not entry or not entry.preview:
             return Response.empty(404)
-        return Response.send_file(entry.preview, cache="private, max-age=300")
+        return Response.send_file(entry.preview, cache="private, no-cache")
 
     # -- Civitai -------------------------------------------------------------------
     @r.get("/api/civitai/search")

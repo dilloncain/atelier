@@ -51,7 +51,7 @@ def register(r: Router, app: "App") -> None:
             path = app.video.path_for(req.q("id") or "")
         except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "Video not found") from exc
-        return Response.send_file(path, cache="private, max-age=600",
+        return Response.send_file(path, cache="private, no-cache",
                                   download_name=path.name if req.q_bool("download") else None)
 
     @r.post("/api/video/delete")
