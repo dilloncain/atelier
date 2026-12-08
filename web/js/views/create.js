@@ -5,7 +5,7 @@ import { store, on } from "../store.js";
 import { toast, errorToast, picker, menu, popover, closePopover, dialog, promptDialog, confirmDialog } from "../ui.js";
 import { PromptEditor, entries, invalidatePromptCaches } from "../prompt.js";
 import { modelOptions, thumbUrl, fileUrl, modelPreviewUrl, reuseSettings, useAsSource, openInKrita, setFavorite,
-         reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, embeddingToken, looksNegative } from "../shared.js";
+         reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, embeddingToken, looksNegative, improvePrompt } from "../shared.js";
 
 const DEFAULTS = {
   mode: "txt2img", model: "", model_kind: "checkpoint", arch: "", clip: "", clip_type: "lumina2", vae: "", shift: 3,
@@ -367,7 +367,9 @@ class CreateView {
       iconBtn("tag", "Embeddings (textual inversions)", (e) => this.openEmbeddings(e.currentTarget)),
       iconBtn("history", "Prompt history", (e) => this.openHistory(e.currentTarget)),
       iconBtn("book-open", "Recipes (saved setups)", (e) => this.openRecipes(e.currentTarget)),
-      iconBtn("eye", "Preview the final prompt", (e) => this.openResolved(e.currentTarget)));
+      iconBtn("eye", "Preview the final prompt", (e) => this.openResolved(e.currentTarget)),
+      iconBtn("list-checks", "Sort tags into the order this model expects", (e) => this.openSort(e.currentTarget)),
+      iconBtn("wand-sparkles", "Improve: expand your idea into a fuller prompt (uses the local Qwen3.5 model)", (e) => this.improve(e.currentTarget)));
 
     const styleChips = s.styles.length ? h("div", { class: "chips active-styles" }, s.styles.map((id) => {
       const st = (this.stylesCache || []).find((x) => x.id === id);
@@ -387,6 +389,45 @@ class CreateView {
           iconBtn("copy", "Copy prompt", () => copyText(s.positive, "Prompt copied")))),
       toolbar, this.posEditor.el, styleChips,
       h("div", { style: { marginTop: "10px" } }, this.negEditor.el), toggles, this.notesEl);
+  }
+
+  async openSort(anchor) {
+    const text = this.posEditor.value;
+    if (!text.trim()) return toast("Write or paste some tags first.", "info");
+    const run = async (style) => {
+      let r;
+      try { r = await api.post("/api/prompt/sort", { text, style, model: this.s.model, quality: this.profile?.quality || "" }); }
+      catch (e) { return errorToast(e); }
+      const nl = this.s.arch && !["sdxl", "sdxl_vpred", "sd15"].includes(this.s.arch);
+      const body = h("div", { style: { width: "440px", display: "grid", gap: "10px" } },
+        h("h3", { style: { margin: 0 } }, "Sort tags"),
+        h("div", { class: "seg", role: "group", "aria-label": "Tag order", style: { display: "flex" } },
+          [["booru", "Illustrious / NoobAI"], ["pony", "Pony"]].map(([k, l]) => h("button", { type: "button", style: { flex: 1 },
+            "aria-pressed": String(r.style === k), onclick: () => run(k) }, l))),
+        h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, r.style === "pony"
+          ? "Score tags first, then source and rating, then who, character, series, artist and the details. Earlier tags weigh more."
+          : "Quality, then who (1girl, solo), character, series and artist, then appearance, clothing, pose, details, framing, setting, lighting and style. Earlier tags weigh more; a fixed order makes changes easy to compare."),
+        nl ? h("p", { class: "model-hint", style: { margin: 0 } }, icon("info"), "This model reads sentences well, so tag order matters less for it.") : null,
+        h("div", { class: "sort-groups" }, r.groups.map((g) => h("div", { class: "sort-group" },
+          h("span", { class: "sg-label" }, g.label), h("span", { class: "sg-tags" }, g.tags.join(", "))))),
+        h("div", { class: "row", style: { justifyContent: "flex-end" } },
+          btn("Cancel", () => closePopover(), { cls: "ghost small" }),
+          btn("Use this order", () => {
+            closePopover();
+            this.posEditor.value = r.text; this.s.positive = r.text; this.save(); this.schedulePreview();
+            toast("Tags sorted", "success", { action: { label: "Undo", run: () => { this.posEditor.value = text; this.s.positive = text; this.save(); } } });
+          }, { cls: "primary small", ico: "check" })));
+      closePopover(); popover(anchor, body, { width: 460 });
+    };
+    run("auto");
+  }
+
+  async improve(button) {
+    const before = this.posEditor.value;
+    const text = await improvePrompt(before, "image", null, button);
+    if (!text) return;
+    this.posEditor.value = text; this.s.positive = text; this.save(); this.schedulePreview();
+    toast("Prompt improved", "success", { action: { label: "Undo", run: () => { this.posEditor.value = before; this.s.positive = before; this.save(); } } });
   }
 
   schedulePreview() {

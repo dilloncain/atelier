@@ -3,7 +3,7 @@ import { h, icon, iconBtn, btn, clear, fmtBytes, fmtAgo, append } from "../dom.j
 import { api, qs } from "../api.js";
 import { store, on } from "../store.js";
 import { toast, errorToast, confirmDialog } from "../ui.js";
-import { copyText } from "../shared.js";
+import { copyText, improvePrompt } from "../shared.js";
 
 export function mount(root, rest, mode) { const v = new VideoView(root, mode); v.init(); return v; }
 
@@ -106,8 +106,16 @@ class VideoView {
     const neg = h("textarea", { rows: 3, value: o.negative, "aria-label": "Negative prompt",
       placeholder: "Leave empty to use Wan's recommended negative prompt.", oninput: (e) => { o.negative = e.target.value; this.save(); } });
     append(this.left,
-      h("label", { class: "field" }, h("span", {}, "Prompt"), h("div", { class: "prompt-wrap" }, pos,
-        iconBtn("x", "Clear the prompt", () => { o.positive = ""; pos.value = ""; this.save(); pos.focus(); }, "small prompt-clear"))),
+      h("div", { class: "field" }, h("div", { class: "row", style: { justifyContent: "space-between" } }, h("span", {}, "Prompt"),
+          btn("Improve", async (e) => {
+            const before = pos.value;
+            const text = await improvePrompt(before, this.mode, this.mode === "i2v" ? this.image?.ref : null, e.currentTarget);
+            if (!text) return;
+            o.positive = text; pos.value = text; this.save();
+            toast("Prompt improved", "success", { action: { label: "Undo", run: () => { o.positive = before; pos.value = before; this.save(); } } });
+          }, { cls: "small ghost", ico: "wand-sparkles", title: "Expand your idea into a full video prompt with the local Qwen3.5 model" })),
+        h("div", { class: "prompt-wrap" }, pos,
+          iconBtn("x", "Clear the prompt", () => { o.positive = ""; pos.value = ""; this.save(); pos.focus(); }, "small prompt-clear"))),
       h("p", { class: "faint", style: { margin: "-8px 0 0", fontSize: "12px" } },
         "Describe the subject, the motion and the camera. Wan likes full sentences more than tags."),
       h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "Negative prompt"), neg));
