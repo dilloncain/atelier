@@ -27,7 +27,10 @@ class VideoView {
     append(this.root, h("div", { class: "page", style: { maxWidth: "1400px" } },
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, t2v ? "Text to video" : "Image to video"),
         h("p", {}, t2v ? "Describe a shot and Wan 2.2 films it: a few seconds of video, made on your GPU."
-          : "Bring a still image to life. Describe the motion and the camera, and Wan 2.2 animates it."))),
+          : "Bring a still image to life. Describe the motion and the camera, and Wan 2.2 animates it.")),
+        h("div", { class: "seg", role: "tablist", "aria-label": "Video mode" },
+          [["t2v", "Text to video"], ["i2v", "Image to video"]].map(([k, l]) => h("a", { href: `#/${k}`, role: "tab",
+            class: "seg-link", "aria-selected": String(this.mode === k), "aria-pressed": String(this.mode === k) }, l)))),
       h("div", { class: "describe-grid video-grid" }, this.left, this.right)));
     if (!t2v && store.pendingVideo) { this.image = store.pendingVideo; store.pendingVideo = null; }
     this.offs.push(on("video:load", (img) => { this.image = img; store.pendingVideo = null; this.renderLeft(); }));
