@@ -436,6 +436,17 @@ def register(r: Router, app: "App") -> None:
     def tags(req: Request):
         return {"items": app.tags.search(req.q("q") or "", req.q_int("limit", 12, 1, 40))}
 
+    @r.post("/api/prompt/sort")
+    def sort_tags(req: Request):
+        from .. import tagsort
+        body = req.json_object()
+        style = str(body.get("style") or "auto")
+        if style not in ("auto", "booru", "pony"):
+            raise ApiError(400, "Unknown tag order")
+        if style == "auto":
+            style = tagsort.detect_style(str(body.get("model") or ""), str(body.get("quality") or ""))
+        return tagsort.sort_prompt(str(body.get("text") or "")[:20000], app.tags.category, style)
+
 
 def collection_routes(r: Router, base: str, store, *, validate=None) -> None:
     def list_(_req: Request):

@@ -76,6 +76,35 @@ def register(r: Router, app: "App") -> None:
         except DescribeError as exc:
             raise _err(exc) from exc
 
+    @r.post("/api/describe/enhance")
+    def enhance(req: Request):
+        """Turn a short idea into a fuller prompt with the local vision/text model."""
+        from ..describe import ENHANCE
+        body = req.json_object()
+        target = str(body.get("target") or "image")
+        idea = str(body.get("prompt") or "").strip()
+        if target not in ENHANCE:
+            raise ApiError(400, "Unknown prompt type")
+        if not idea:
+            raise ApiError(400, "Write a short idea first")
+        models = app.describer.vlm_models()
+        if not models:
+            raise ApiError(409, "Improving prompts uses a Qwen3.5 model. Download one on the Image to prompt page "
+                                "(Description) first.", code="setup")
+        model = str(body.get("model") or "")
+        model = model if model in models else next((m for m in models if "9b" in m.lower()), models[0])
+        image = str(body.get("image") or "").strip() or None
+        if image:
+            _resolve(app, image)
+        try:
+            res = app.describer.describe(image if target == "i2v" else None, model=model,
+                                         instruction=ENHANCE[target].format(prompt=idea[:2000]), max_length=400,
+                                         seed=int(body.get("seed") or 0))
+        except DescribeError as exc:
+            raise _err(exc) from exc
+        text = res["text"].strip().strip('"').strip()
+        return {"prompt": text, "model": model}
+
     @r.post("/api/describe/text")
     def text(req: Request):
         body = req.json_object()
