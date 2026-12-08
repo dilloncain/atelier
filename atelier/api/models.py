@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..httpd import ApiError, Request, Response, Router
-from ..models.civitai import SEARCH_TYPES, TYPE_TO_KIND, small_image
+from ..models.civitai import SEARCH_TYPES, TYPE_TO_KIND, civarchive_by_hash, small_image
 from ..models.huggingface import parse_hf_url
 from ..models.library import KINDS
 from ..models.netutil import NetError, open_url
@@ -93,8 +93,15 @@ def register(r: Router, app: "App") -> None:
         except NetError as exc:
             raise ApiError(502, f"Civitai lookup failed: {exc.message}") from exc
         if not record:
+            try:
+                record = civarchive_by_hash(sha)
+            except NetError as exc:
+                log.info("CivArchive lookup failed: %s", exc.message)
+        if not record:
             return {"found": False, "sha256": sha,
-                    "message": "Civitai doesn't know this exact file — it may be from Hugging Face or modified."}
+                    "message": "Neither Civitai nor CivArchive (which also indexes Tensor.Art, Hugging Face and deleted "
+                               "Civitai models) knows this exact file. It may be private, merged, converted or renamed "
+                               "from another file; Atelier still reads what it can from the file itself."}
         app.library.write_civitai(entry.path, record)
         preview = _first_image(record)
         if preview and app.settings.current.download_previews:
