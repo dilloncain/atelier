@@ -528,3 +528,8 @@ dialog::backdrop { background: rgba(8, 8, 10, .66); backdrop-filter: blur(2px); 
 .video-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .video-thumb.on, .video-thumb:hover { border-color: var(--gilt); }
 .empty.panel svg { width: 28px; height: 28px; color: var(--gilt); }
+button.busy svg { animation: spin 1s linear infinite; }
+.sort-groups { display: grid; gap: 6px; max-height: 320px; overflow: auto; font-size: 12.5px; }
+.sort-group { display: grid; grid-template-columns: 128px 1fr; gap: 10px; padding: 6px 8px; border-radius: var(--r-s, 6px); background: var(--sunken); }
+.sg-label { color: var(--gilt-hi); font-weight: 600; }
+.sg-tags { color: var(--paper); word-break: break-word; }
