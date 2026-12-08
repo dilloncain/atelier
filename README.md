@@ -45,8 +45,8 @@ You'll also need at least one model. Use **Library → Find on Civitai** to get 
 Double-click **`Atelier.bat`**. Atelier starts quietly in the background and opens in its own window (an app window from Chrome or Edge, with no tabs or address bar). If ComfyUI isn't running, Atelier starts it for you.
 
 - To put a shortcut on your desktop, go to **System → Desktop shortcut**.
-- Closing the window doesn't stop anything. Double-click the shortcut again to reopen it instantly.
-- To shut Atelier down, use **System → Quit Atelier** or run `Stop Atelier.bat`. ComfyUI keeps running unless you turn on **Settings → Stop ComfyUI when Atelier quits**.
+- By default, closing the window doesn't stop anything. Double-click the shortcut again to reopen it instantly.
+- To shut Atelier down, use **System → Quit Atelier** or run `Stop Atelier.bat`. ComfyUI keeps running unless you turn on **Settings → Stop ComfyUI when Atelier quits**. To have closing the window shut everything down, turn on **Settings → Quit when the window is closed**: about half a minute after the last Atelier window closes, Atelier stops, and so does the ComfyUI it started. It waits while something is generating or downloading, or while Krita is open.
 - `Atelier (console).bat` runs Atelier with its log visible in a console window. Use it if something goes wrong.
 
 Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
@@ -78,7 +78,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
   - **Sort tags** (the list button) reorders tags the way the model expects: quality, who, character, series, artist, appearance, clothing, pose, framing, setting, lighting, style for Illustrious and NoobAI, or score tags first for Pony.
   - **Improve** (the wand) expands a short idea into a full prompt with your local Qwen3.5 model (download one on the Image to prompt page).
   - *Quality tags* and *Standard negative* add each model's recommended prefix and negative. Switch them off to write your own.
-- **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions) by the word they add, with the Civitai name underneath. Click one to add it as `embedding:name`; negative ones like EasyNegative go into the negative prompt. You can also type `emb…` for suggestions, or use *Add to prompt* in the Library.
+- **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions) by the word they add. Hover a name to see which Civitai model it came from. Press **+** to add it to the prompt or **−** to add it to the negative prompt, as `embedding:name`. You can also type `emb…` for suggestions, or use *Prompt* and *Negative* in the Library.
 - **Size**: presets, exact width and height, and swap, in Text to image and Image to image. In Image to image, the crop button matches the source image's shape, and Atelier tells you when the source will be cropped to fit.
 - **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here. Upscale has 1.5×, 2×, 3× and 4× buttons that show the final size.
 - **Hi-res fix**: renders, then upscales and refines, using an upscale model or a fast latent upscale.

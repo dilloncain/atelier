@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.9 — 2026-12-08
+
+### New
+- **Quit when the window is closed** (Settings → Atelier). About half a minute after the last Atelier window closes, Atelier stops, and so does ComfyUI if Atelier started it, so nothing is left running in the background by mistake. A page reload doesn't count. It waits while something is generating or downloading, or while Krita is open, because Krita uses ComfyUI too. Off by default. Thanks to Sildar for the idea.
+
+### Changed
+- **Embeddings: you choose where each one goes.** Every row has a **+** button (prompt) and a **−** button (negative prompt), and Atelier no longer guesses from the name. The Civitai model name moved into the tooltip, so the list is just the words. The Library shows *Prompt* and *Negative* buttons the same way.
+
 ## 1.3.8 — 2026-12-08
 
 ### Fixed
