@@ -1,0 +1,84 @@
+// Things several views share: model options cache, image actions, hand-off to Create.
+import { api } from "./api.js";
+import { store, emit } from "./store.js";
+import { toast, errorToast, confirmDialog } from "./ui.js";
+
+let optionsPromise = null;
+export function modelOptions(force = false) {
+  if (force || !optionsPromise) optionsPromise = api.get("/api/models/options").catch((e) => { optionsPromise = null; throw e; });
+  return optionsPromise;
+}
+export function invalidateOptions() { optionsPromise = null; }
+
+export const thumbUrl = (id, w = 384) => `/api/gallery/thumb?id=${encodeURIComponent(id)}&w=${w}`;
+export const fileUrl = (id) => `/api/gallery/file?id=${encodeURIComponent(id)}`;
+export const modelPreviewUrl = (kind, name) => `/api/models/preview?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
+
+/** Send settings (and optionally a source image) to the Create page. */
+/** "embedding:name" for an embeddings-folder entry (subfolders kept, extension dropped). */
+export function embeddingToken(m) { return "embedding:" + m.display.replace(/\.(safetensors|pt|bin|pth|ckpt)$/i, ""); }
+/** Negative embeddings are named that way almost always (EasyNegative, badhandv4, lazyneg, …). */
+export function looksNegative(m) { return /neg|bad|worst|ugly|deformed|lowres/i.test(`${m.display} ${m.civitai?.model_name || ""}`); }
+
+export function openInCreate(patch) {
+  store.pendingCreate = patch;
+  if (location.hash.startsWith("#/create") || location.hash === "" || location.hash === "#/") emit("create:load", patch);
+  else location.hash = "#/create";
+}
+
+export async function reuseSettings(id) {
+  try {
+    const d = await api.get(`/api/gallery/details?id=${encodeURIComponent(id)}`);
+    const info = d.info || {};
+    if (info.source === "atelier" && info.atelier?.request) {
+      openInCreate({ request: { ...info.atelier.request, seed: info.atelier.seed ?? info.atelier.request.seed } });
+    } else if (info.positive || info.model) {
+      const req = { positive: info.positive || "", negative: info.negative || "" };
+      for (const k of ["steps", "cfg", "sampler", "scheduler", "width", "height", "seed"]) if (info[k] !== undefined && info[k] !== null) req[k] = info[k];
+      if (info.model) req.model = info.model;
+      openInCreate({ request: req, partial: true });
+      toast("Loaded what this image's metadata contains.", "info");
+    } else toast("This image has no generation settings saved in it.", "warn");
+  } catch (e) { errorToast(e); }
+}
+
+export async function useAsSource(id, mode = "img2img") {
+  try {
+    const src = await api.post("/api/gallery/source", { id });
+    openInCreate({ source: { name: src.name, width: src.width, height: src.height, preview: thumbUrl(id, 256) }, mode });
+  } catch (e) { errorToast(e); }
+}
+
+export async function openInKrita(id) {
+  try { const r = await api.post("/api/krita/open", { id }); toast(r.message || "Opening in Krita…", "success"); }
+  catch (e) { errorToast(e); }
+}
+
+export async function setFavorite(ids, value) {
+  await api.post("/api/gallery/favorite", { ids, value });
+}
+
+export async function deleteImages(ids) {
+  const ok = await confirmDialog(ids.length > 1 ? `Delete ${ids.length} images?` : "Delete this image?",
+    "They go to the Recycle Bin, so you can still restore them from there.", { confirm: "Delete", danger: true });
+  if (!ok) return null;
+  try { const r = await api.post("/api/gallery/delete", { ids }); toast(`Moved ${r.removed.length} to the Recycle Bin`, "success"); return r.removed; }
+  catch (e) { errorToast(e); return null; }
+}
+
+export async function reveal(id) {
+  try { await api.post("/api/gallery/reveal", { id }); } catch (e) { errorToast(e); }
+}
+
+export async function copyText(text, what = "Copied") {
+  try { await navigator.clipboard.writeText(text); toast(what, "success"); }
+  catch { toast("Couldn't reach the clipboard.", "error"); }
+}
+
+/** Open a gallery image on the Image to prompt page. */
+export function describeFromGallery(id, size = {}) {
+  const img = { ref: `${id} [output]`, preview: fileUrl(id), width: size.width || null, height: size.height || null };
+  store.pendingDescribe = img;
+  if (location.hash.startsWith("#/describe")) emit("describe:load", img);
+  else location.hash = "#/describe";
+}
