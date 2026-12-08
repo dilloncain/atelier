@@ -148,6 +148,17 @@ class InspectTests(TempDirTest):
                               "diffusion_model.layers.0.attention.qkv.lora_B.weight": ("BF16", [11520, 16])})
         self.assertEqual(inspect_file(p, "loras").arch, "zimage")
 
+    def test_lora_wan_and_qwen_image(self):
+        p = self.tmp / "w.safetensors"
+        write_safetensors(p, {"diffusion_model.blocks.0.cross_attn.k.lora_down.weight": ("BF16", [64, 5120]),
+                              "diffusion_model.blocks.0.self_attn.q.lora_down.weight": ("BF16", [64, 5120]),
+                              "diffusion_model.blocks.0.ffn.0.lora_down.weight": ("BF16", [64, 5120])})
+        self.assertEqual(inspect_file(p, "loras").arch, "wan")
+        q = self.tmp / "q.safetensors"
+        write_safetensors(q, {"transformer_blocks.0.img_mlp.net.0.proj.lora_A.weight": ("BF16", [16, 3072])})
+        self.assertEqual(inspect_file(q, "loras").arch, "qwen_image")
+        self.assertFalse(compatible("wan", "sdxl"))
+
     def test_vae_channels_and_garbage(self):
         p = self.tmp / "v.safetensors"
         write_safetensors(p, {"decoder.conv_in.weight": ("F32", [512, 4, 3, 3])})
