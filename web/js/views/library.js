@@ -5,6 +5,7 @@ import { store, on } from "../store.js";
 import { toast, errorToast, menu, confirmDialog, promptDialog, dialog } from "../ui.js";
 import { modelPreviewUrl, invalidateOptions, openInCreate, embeddingToken } from "../shared.js";
 import { openModelFinder } from "../locate.js";
+import { openAtelierModels } from "../atelier-models.js";
 
 const KIND_ICONS = { checkpoints: "box", diffusion_models: "box", loras: "layers", vae: "aperture", text_encoders: "type",
   upscale_models: "maximize-2", controlnet: "git-branch", clip_vision: "scan-eye", ipadapter: "image", embeddings: "tag", inpaint: "eraser" };
@@ -26,6 +27,7 @@ class LibraryView {
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Library"), h("p", {}, "Every model ComfyUI can see, identified against Civitai by its exact file hash.")),
         h("div", { class: "actions" },
+          btn("Atelier's downloads", () => openAtelierModels(), { ico: "package", title: "The models Atelier downloaded for video and Image to prompt, to review or delete" }),
           btn("Paste a link", () => this.pasteLink(), { ico: "link" }),
           btn("Find on Civitai", () => this.openSearch(), { cls: "primary", ico: "search" }))),
       h("div", { class: "split" }, this.side = h("nav", { class: "side-nav", "aria-label": "Model folders" }), this.main = h("div"))));

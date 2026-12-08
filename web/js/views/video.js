@@ -1,13 +1,14 @@
 // Text to video and Image to video, with Wan 2.2 run by ComfyUI.
-import { h, icon, iconBtn, btn, clear, fmtBytes, fmtAgo, append } from "../dom.js";
+import { h, icon, iconBtn, btn, clear, fmtBytes, fmtAgo, stem, append } from "../dom.js";
 import { api, qs } from "../api.js";
 import { store, on } from "../store.js";
-import { toast, errorToast, confirmDialog } from "../ui.js";
+import { toast, errorToast, confirmDialog, picker } from "../ui.js";
+import { openAtelierModels } from "../atelier-models.js";
 import { copyText, improvePrompt } from "../shared.js";
 
 export function mount(root, rest, mode) { const v = new VideoView(root, mode); v.init(); return v; }
 
-const DEFAULTS = { model: "wan22_5b", positive: "", negative: "", size: 0, seconds: 5, fast: true, seed: -1, steps: "", cfg: "" };
+const DEFAULTS = { model: "wan22_5b", positive: "", negative: "", size: 0, seconds: 5, fast: true, seed: -1, steps: "", cfg: "", loras: [] };
 export const videoUrl = (id, download = false) => "/api/video/file?" + qs({ id, download: download ? 1 : "", r: 2 });
 
 class VideoView {
@@ -55,7 +56,8 @@ class VideoView {
 
   async loadStatus() {
     try { this.st = await api.get("/api/video/status"); } catch (e) { return errorToast(e); }
-    if (!this.st.models[this.o.model]) this.o.model = "wan22_5b";
+    if (!this.st.models[this.o.model]?.modes[this.mode]) this.o.model = "wan22_5b";
+    if (!Array.isArray(this.o.loras)) this.o.loras = [];
     this.renderLeft();
   }
 
@@ -75,10 +77,11 @@ class VideoView {
     clear(this.left);
     const modelSeg = h("div", { style: { display: "grid", gap: "6px" } },
       h("div", { class: "seg", role: "group", "aria-label": "Video model", style: { display: "flex" } },
-        Object.entries(this.st.models).map(([k, x]) => h("button", { type: "button", style: { flex: 1 }, "aria-pressed": String(o.model === k),
-          onclick: () => { o.model = k; o.size = 0; this.save(); this.renderLeft(); } },
-          x.label, x.modes[this.mode].ready ? null : h("span", { class: "faint", style: { marginLeft: "6px", fontWeight: 400 } }, "not set up")))),
-      h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, m.blurb));
+        Object.entries(this.st.models).filter(([, x]) => x.modes[this.mode]).map(([k, x]) => h("button", { type: "button", style: { flex: 1 }, "aria-pressed": String(o.model === k),
+          onclick: () => { o.model = k; o.size = 0; this.save(); this.renderLeft(); }, title: x.label, class: "model-choice" },
+          h("span", {}, x.short || x.label), x.modes[this.mode].ready ? null : h("small", {}, "not set up")))),
+      h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, m.blurb, " ",
+        h("button", { class: "linklike", type: "button", onclick: () => openAtelierModels("video") }, "Manage video models")));
     append(this.left, modelSeg);
     if (!ms.ready || (ms.has_fast && !ms.fast_ready && o.fast)) append(this.left, this.setupCard());
 
@@ -139,6 +142,7 @@ class VideoView {
       ms.has_fast ? h("label", { class: "switch", title: "LightX2V 4-step LoRAs: about ten times faster, with slightly calmer motion" },
         h("input", { type: "checkbox", checked: o.fast, onchange: (e) => { o.fast = e.target.checked; this.save(); this.renderLeft(); } }),
         "Fast mode (4 steps)") : null,
+      this.lorasEl(),
       h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "Advanced"),
         h("div", { class: "row wrap", style: { gap: "12px", marginTop: "10px" } },
           numField("Steps", o.steps, fastOn ? 4 : d.steps, (v) => { o.steps = v; this.save(); }),
@@ -155,6 +159,68 @@ class VideoView {
     this.updateButton();
   }
 
+  lorasEl() {
+    const o = this.o, two = this.o.model !== "wan22_5b";
+    const known = new Map((this.st.loras || []).map((l) => [l.name, l]));
+    const wrap = h("div", { class: "video-loras" });
+    append(wrap, h("div", { class: "block-head", style: { marginBottom: "2px" } }, h("h2", {}, "LoRAs"),
+      h("span", { class: "hint" }, o.loras.length ? `${o.loras.filter((l) => l.enabled !== false).length} active` : ""),
+      h("div", { class: "tools" }, btn("Add", (e) => this.pickLora(e.currentTarget), { cls: "small ghost", ico: "plus" }))));
+    o.loras.forEach((l, i) => {
+      const info = known.get(l.name);
+      const out = h("output", {}, Number(l.strength).toFixed(2));
+      const range = h("input", { type: "range", min: -1, max: 2, step: 0.05, value: l.strength, "aria-label": `${stem(l.name)} strength`,
+        oninput: () => { l.strength = parseFloat(range.value); out.textContent = l.strength.toFixed(2); this.save(); } });
+      append(wrap, h("div", { class: `lora ${l.enabled === false ? "off" : ""} ${info ? "" : "mismatch"}` },
+        h("label", { class: "switch", title: "Use this LoRA" }, h("input", { type: "checkbox", checked: l.enabled !== false,
+          onchange: (e) => { l.enabled = e.target.checked; this.save(); this.renderLeft(); } })),
+        h("span", { class: "lora-name", title: l.name }, info?.label && info.label !== stem(l.name) ? `${info.label} (${stem(l.name)})` : stem(l.name)),
+        two ? h("select", { class: "small-select", "aria-label": "Which model part it goes on", title: "Wan 2.2 14B has a high-noise part (motion and layout) and a low-noise part (detail). Most LoRAs come as a High and a Low file.",
+          onchange: (e) => { l.expert = e.target.value; this.save(); } },
+          [["both", "Both"], ["high", "High noise"], ["low", "Low noise"]].map(([v, t]) => h("option", { value: v, selected: (l.expert || "both") === v }, t))) : h("span"),
+        iconBtn("x", "Remove LoRA", () => { o.loras.splice(i, 1); this.save(); this.renderLeft(); }, "small"),
+        h("div", { class: "strength" }, range, out),
+        info?.triggers?.length ? h("div", { class: "triggers" }, info.triggers.map((t) => h("button", { type: "button", class: "chip",
+          title: "Add this trigger word to the prompt", onclick: () => this.addTrigger(t) }, h("span", {}, t)))) : null,
+        info ? null : h("div", { class: "lora-warn" }, icon("triangle-alert"), h("span", {}, "This LoRA isn't in your Library any more."))));
+    });
+    if (!o.loras.length) {
+      append(wrap, h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } },
+        "Optional. Add LoRAs made for Wan 2.2 for a style, a character or a kind of motion. For anime, the ",
+        h("a", { href: "https://civitai.com/models/2222779", target: "_blank", rel: "noopener" }, "Anime Style (I2V)"), " and ",
+        h("a", { href: "https://civitai.com/models/2200950", target: "_blank", rel: "noopener" }, "Anime Style (T2V)"),
+        " LoRAs on Civitai work well: paste the link in Library → Paste a link, then add both the High and Low files here."));
+    }
+    return wrap;
+  }
+
+  pickLora(anchor) {
+    const have = new Set(this.o.loras.map((l) => l.name));
+    const items = (this.st.loras || []).filter((l) => !have.has(l.name)).map((l) => ({ value: l.name, title: l.label, l,
+      sub: [l.file !== l.label ? l.file : null, l.triggers.slice(0, 3).join(", ") || null].filter(Boolean).join(" · "),
+      group: l.arch === "wan" ? "Wan LoRAs" : "Type unknown (may not be for Wan)",
+      badge: l.expert === "both" ? null : (l.expert === "high" ? "High" : "Low") }));
+    picker(anchor, items, (it) => {
+      const add = (l) => this.o.loras.push({ name: l.name, strength: 1, expert: l.expert, enabled: true });
+      add(it.l);
+      // Wan 2.2 14B LoRAs come in pairs: add the other half too when its file is next to this one.
+      if (it.l.expert !== "both") {
+        const other = it.l.expert === "high" ? "low" : "high";
+        const want = it.l.file.toLowerCase().replace(it.l.expert, other);
+        const mate = (this.st.loras || []).find((x) => x.expert === other && x.file.toLowerCase() === want && !have.has(x.name));
+        if (mate) { add(mate); toast(`Added the ${other}-noise half too`, "info"); }
+      }
+      this.save(); this.renderLeft();
+    }, { placeholder: "Search LoRAs…", empty: "No Wan LoRAs yet. In the Library, use Paste a link with a Civitai link." });
+  }
+
+  addTrigger(t) {
+    const o = this.o;
+    if (o.positive.toLowerCase().includes(t.toLowerCase())) return toast("Already in the prompt", "info");
+    o.positive = o.positive.trim() ? `${t}, ${o.positive.trim()}` : t;
+    this.save(); this.renderLeft();
+  }
+
   setupCard() {
     const ms = this.ms, o = this.o;
     const files = [...ms.missing, ...(o.fast && ms.has_fast ? ms.fast_missing : [])];
@@ -163,7 +229,7 @@ class VideoView {
     const card = h("div", { class: "setup-card" },
       h("h3", { style: { margin: "0 0 4px" } }, ms.ready ? "Fast mode needs two small files" : `Set up ${this.m.label} for ${this.mode === "t2v" ? "text" : "image"} to video`),
       h("p", { class: "muted", style: { margin: "0 0 8px", fontSize: "13px" } },
-        `${files.length} file${files.length === 1 ? "" : "s"}, ${fmtBytes(total)}, from Comfy-Org's official repacks on Hugging Face. They go into ComfyUI's model folders.`),
+        `${files.length} file${files.length === 1 ? "" : "s"}, ${fmtBytes(total)}, ${this.o.model === "wan22_14b_anime" ? "from AIdeaLab (AnimeGen I2V, Apache-2.0) and Comfy-Org on Hugging Face" : "from Comfy-Org's official repacks on Hugging Face"}. They go into ComfyUI's model folders.`),
       h("ul", { class: "file-list" }, files.map((f) => h("li", {}, h("span", {}, f.file), h("span", { class: "num faint" }, fmtBytes(f.size))))),
       this.setupProgress,
       btn(ms.downloading.length ? "Downloading…" : `Download ${fmtBytes(total)}`, async (e) => {
@@ -223,7 +289,8 @@ class VideoView {
     const o = this.o, s = this.m.sizes[o.size] || this.m.sizes[0];
     if (!o.positive.trim()) return toast("Describe the video first.", "info");
     const body = { mode: this.mode, model: o.model, positive: o.positive, negative: o.negative, width: s.width, height: s.height,
-      seconds: o.seconds, fast: this.ms.has_fast && o.fast, seed: o.seed, image: this.mode === "i2v" ? this.image.ref : null };
+      seconds: o.seconds, fast: this.ms.has_fast && o.fast, seed: o.seed, image: this.mode === "i2v" ? this.image.ref : null,
+      loras: o.loras.filter((l) => l.enabled !== false).map((l) => ({ name: l.name, strength: l.strength, expert: o.model === "wan22_5b" ? "both" : (l.expert || "both") })) };
     if (o.steps !== "" && o.steps != null) body.steps = Number(o.steps);
     if (o.cfg !== "" && o.cfg != null) body.cfg = Number(o.cfg);
     this.goBtn.disabled = true;
@@ -304,7 +371,8 @@ class VideoView {
   reuse(req) {
     const o = this.o;
     Object.assign(o, { model: req.model || o.model, positive: req.positive || "", negative: req.negative || "", seconds: req.seconds || o.seconds,
-      fast: req.fast !== false, seed: req.seed ?? -1 });
+      fast: req.fast !== false, seed: req.seed ?? -1, loras: (req.loras || []).map((l) => ({ ...l, enabled: true })) });
+    if (!this.st.models[o.model]?.modes[this.mode]) o.model = "wan22_5b";
     const i = (this.st.models[o.model]?.sizes || []).findIndex((s) => s.width === req.width && s.height === req.height);
     o.size = i >= 0 ? i : 0;
     this.save(); this.renderLeft();
