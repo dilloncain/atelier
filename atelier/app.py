@@ -33,6 +33,7 @@ from .tags import TagIndex
 from .thumbs import Thumbnailer
 from .updater import Updater
 from .util import read_json, write_json_atomic
+from .video import VideoStudio
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,7 @@ class App:
                                   self.paths.package / "tools" / "thumbworker.py")
         self.describer = Describer(self)
         self.updater = Updater(self)
+        self.video = VideoStudio(self)
         self.krita = KritaService(self)
         self.doctor = Doctor(self)
         self.styles = CollectionStore(data / "styles.json", seed=builtin_styles)
@@ -135,6 +137,12 @@ class App:
     # -- job completion -------------------------------------------------------------
     def _job_finished(self, job: Job) -> None:
         if job.state != "done" or not job.outputs:
+            return
+        if (job.summary or {}).get("video"):
+            try:
+                self.video.on_finished(job)
+            except Exception:
+                log.exception("Could not register video for %s", job.id)
             return
         try:
             items = self.gallery.add_outputs(job.outputs)
