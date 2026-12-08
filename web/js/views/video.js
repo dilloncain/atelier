@@ -8,7 +8,7 @@ import { copyText, improvePrompt } from "../shared.js";
 export function mount(root, rest, mode) { const v = new VideoView(root, mode); v.init(); return v; }
 
 const DEFAULTS = { model: "wan22_5b", positive: "", negative: "", size: 0, seconds: 5, fast: true, seed: -1, steps: "", cfg: "" };
-export const videoUrl = (id, download = false) => "/api/video/file?" + qs({ id, download: download ? 1 : "" });
+export const videoUrl = (id, download = false) => "/api/video/file?" + qs({ id, download: download ? 1 : "", r: 2 });
 
 class VideoView {
   constructor(root, mode) {
