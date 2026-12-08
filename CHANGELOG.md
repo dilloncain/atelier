@@ -9,6 +9,7 @@
   - One-click download of the exact files from Comfy-Org's official repacks, with progress.
   - Pick a size and length (2–10 s), or match the starting image's shape. Clips play right away and can be saved, reused or recycled. They're stored in ComfyUI's `output\atelier\video` folder.
   - *Image to video* is in the Gallery menu, the image viewer and Create's results too.
+- **Size controls in every mode.** Image to image now has the Size panel (presets, width and height, swap) plus a button to match the source image's shape, and it tells you when the source will be cropped. Upscale has 1.5×, 2×, 3× and 4× buttons that show the final pixel size.
 - **Identify finds more models.** When Civitai doesn't know a file, Atelier asks CivArchive, which also covers Tensor.Art, Hugging Face and models that were deleted from Civitai. The badge and link show where the match came from.
 
 ### Fixed
