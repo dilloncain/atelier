@@ -540,3 +540,43 @@ class TagSortTest(unittest.TestCase):
         from atelier.tagsort import detect_style
         self.assertEqual(detect_style("ponyDiffusionV6XL.safetensors"), "pony")
         self.assertEqual(detect_style("wai-illustrious.safetensors", "masterpiece, best quality"), "booru")
+
+
+class UpdaterRollbackTest(unittest.TestCase):
+    def test_failure_restores_files_and_skips_identical(self):
+        import io
+        import tempfile
+        import zipfile
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from atelier import updater
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            (root / "run_atelier.py").write_text("same")
+            (root / "a.py").write_text("old a")
+            (root / "b.py").write_text("old b")
+            up = updater.Updater(SimpleNamespace(paths=SimpleNamespace(root=root, data=root / "data")))
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("Atelier/run_atelier.py", "same")
+                zf.writestr("Atelier/a.py", "new a")
+                zf.writestr("Atelier/b.py", "new b")
+            arc = root / "u.zip"
+            arc.write_bytes(buf.getvalue())
+            real = updater._replace
+
+            def flaky(src, dst):
+                if dst.name == "b.py":
+                    raise PermissionError(5, "Access is denied", str(dst))
+                real(src, dst)
+            with mock.patch.object(updater, "_replace", flaky):
+                with self.assertRaises(updater.UpdateError):
+                    up._apply(arc, "9.9.9")
+            self.assertEqual((root / "a.py").read_text(), "old a")
+            self.assertEqual((root / "b.py").read_text(), "old b")
+            self.assertFalse(list(root.glob("*.atelier-new")))
+            backup = up._apply(arc, "9.9.9")
+            self.assertEqual((root / "a.py").read_text(), "new a")
+            self.assertFalse((backup / "run_atelier.py").exists())  # unchanged files aren't touched
