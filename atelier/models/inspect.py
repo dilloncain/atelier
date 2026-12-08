@@ -18,6 +18,9 @@ from typing import Any
 MAX_HEADER = 100 * 1024 * 1024
 PICKLE_EXTS = {".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl"}
 
+# Bump when detection changes, so cached results are inspected again.
+INSPECT_VERSION = 2
+
 ARCH_LABELS = {
     "sdxl": "SDXL",
     "sdxl_vpred": "SDXL v-pred",
@@ -29,6 +32,7 @@ ARCH_LABELS = {
     "zimage": "Z-Image",
     "lumina2": "Lumina 2",
     "qwen_image": "Qwen-Image",
+    "wan": "Wan video",
     "unknown": "Unknown",
 }
 
@@ -239,6 +243,11 @@ def _lora_arch(keys: list[str], meta: dict[str, str], tensors: dict[str, Any]) -
         return "sdxl"
     if "double_blocks" in joined or "single_transformer_blocks" in joined or "single_blocks" in joined:
         return "flux"
+    if "cross_attn" in joined and ("self_attn" in joined or "ffn" in joined) and "blocks" in joined \
+            and "transformer_blocks" not in joined and "input_blocks" not in joined:
+        return "wan"
+    if "img_mlp" in joined or "txt_mlp" in joined:
+        return "qwen_image"
     if "noise_refiner" in joined or "context_refiner" in joined or (".layers." in joined and ".attention." in joined):
         for k in keys:
             if (".attention.qkv" in k or ".attention.to_q" in k) and (".lora_A." in k or ".lora_down." in k):
@@ -289,5 +298,5 @@ def compatible(lora_arch: str, model_arch: str) -> bool | None:
     if lora_arch in ("unknown", "") or model_arch in ("unknown", ""):
         return None
     family = {"sdxl": "sdxl", "sdxl_vpred": "sdxl", "sdxl_refiner": "sdxl", "sd15": "sd15", "sd2": "sd2",
-              "zimage": "zimage", "lumina2": "lumina2", "flux": "flux", "sd3": "sd3", "qwen_image": "qwen_image"}
+              "zimage": "zimage", "lumina2": "lumina2", "flux": "flux", "sd3": "sd3", "qwen_image": "qwen_image", "wan": "wan"}
     return family.get(lora_arch, lora_arch) == family.get(model_arch, model_arch)

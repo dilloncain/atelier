@@ -23,7 +23,7 @@ from .. import winutil
 from ..events import EventBus
 from ..util import read_json, sanitize_filename, write_json_atomic
 from .hashing import HashIndex
-from .inspect import ARCH_LABELS, ModelInfo, compatible, inspect_file
+from .inspect import ARCH_LABELS, INSPECT_VERSION, ModelInfo, compatible, inspect_file
 
 log = logging.getLogger(__name__)
 
@@ -202,7 +202,7 @@ class ModelLibrary:
     def _info_for(self, kind: str, path: Path, st: os.stat_result) -> ModelInfo:
         key = os.path.normcase(str(path))
         cached = self._info_cache.get(key)
-        stamp = [st.st_size, st.st_mtime_ns, kind]
+        stamp = [st.st_size, st.st_mtime_ns, kind, INSPECT_VERSION]
         if cached and cached.get("stamp") == stamp:
             data = dict(cached["info"])
             data.pop("arch_label", None)
