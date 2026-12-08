@@ -180,7 +180,8 @@ class JobTracker:
         self._emit(job)
 
     def on_executed(self, prompt_id: str | None, node: str | None, output: dict | None) -> None:
-        images = (output or {}).get("images") or []
+        out = output or {}
+        images = (out.get("images") or []) + (out.get("videos") or []) + (out.get("gifs") or [])
         with self._lock:
             job = self._jobs.get(prompt_id or "")
             if job is None:
