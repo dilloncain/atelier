@@ -6,6 +6,10 @@ Two model families, both from Comfy-Org's official repacks on Hugging Face:
 * **Wan 2.2 14B** (A14B): separate text and image models, each a high-noise and a low-noise
   expert (fp8, ~14 GB each), plus optional LightX2V 4-step LoRAs that make a clip take about a
   minute instead of ten. 832x480 at 16 fps by default.
+* **Wan 2.2 14B Anime**: AIdeaLab's AnimeGen I2V (Apache-2.0), a Wan 2.2 image-to-video finetune for
+  Japanese anime motion and line art. Same graph as the 14B, loaded as fp8 to fit in VRAM.
+
+Any Wan LoRA from the Library can be added on top, on the high-noise expert, the low-noise expert or both.
 
 The graphs mirror ComfyUI's own workflow templates (video_wan2_2_5B_ti2v, video_wan2_2_14B_t2v/i2v).
 """
@@ -33,6 +37,8 @@ log = logging.getLogger(__name__)
 
 HF22 = "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/main/split_files"
 HF21 = "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/main/split_files"
+ANIMEGEN = "https://huggingface.co/aidealab/AnimeGen-I2V/resolve/main"
+MAX_LORAS = 6
 VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".mov"}
 
 # Wan's own recommended negative prompt (from ComfyUI's templates); Wan was trained with Chinese negatives.
@@ -73,20 +79,39 @@ FILES = {
                            f"{HF22}/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", 1_226_977_424),
     "i2v_fast_low": VFile("loras", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
                           f"{HF22}/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors", 1_226_977_424),
+    "anime_high": VFile("diffusion_models", "animegen_i2v_A14B_high_noise_bf16.safetensors",
+                        f"{ANIMEGEN}/high_noise.safetensors", 28_577_915_912),
+    "anime_low": VFile("diffusion_models", "animegen_i2v_A14B_low_noise_bf16.safetensors",
+                       f"{ANIMEGEN}/low_noise.safetensors", 28_577_915_912),
 }
 
 # Which files each (model, mode) needs; "fast" files are only needed when 4-step mode is on.
 MODELS: dict[str, dict[str, Any]] = {
     "wan22_5b": {
-        "label": "Wan 2.2 5B", "blurb": "One model for text and image to video. 1280×704, 24 fps. About 18 GB to download.",
+        "label": "Wan 2.2 5B", "short": "Wan 5B",
+        "blurb": "One model for text and image to video. 1280×704, 24 fps. About 18 GB to download.",
         "needs": {"t2v": ["ti2v5b", "vae22", "umt5"], "i2v": ["ti2v5b", "vae22", "umt5"]}, "fast": {},
         "defaults": {"width": 1280, "height": 704, "seconds": 5, "fps": 24, "steps": 20, "cfg": 5.0, "shift": 8.0},
     },
     "wan22_14b": {
-        "label": "Wan 2.2 14B", "blurb": "Best quality and motion. 832×480, 16 fps. Text and image models download separately "
-                                         "(about 36 GB each, with the 4-step speed-up).",
+        "label": "Wan 2.2 14B", "short": "Wan 14B",
+        "blurb": "Best quality and motion. 832×480, 16 fps. Text and image models download separately "
+                 "(about 36 GB each, with the 4-step speed-up).",
         "needs": {"t2v": ["t2v_high", "t2v_low", "vae21", "umt5"], "i2v": ["i2v_high", "i2v_low", "vae21", "umt5"]},
         "fast": {"t2v": ["t2v_fast_high", "t2v_fast_low"], "i2v": ["i2v_fast_high", "i2v_fast_low"]},
+        "experts": {"t2v": ("t2v_high", "t2v_low"), "i2v": ("i2v_high", "i2v_low")},
+        "defaults": {"width": 832, "height": 480, "seconds": 5, "fps": 16, "steps": 20, "cfg": 3.5, "shift": 8.0},
+    },
+    "wan22_14b_anime": {
+        "label": "Wan 2.2 14B Anime", "short": "Anime 14B",
+        "blurb": "AnimeGen I2V: Wan 2.2 14B retrained for Japanese anime motion and line art. "
+                 "Image to video only. About 66 GB to download.",
+        "needs": {"i2v": ["anime_high", "anime_low", "vae21", "umt5"]},
+        "fast": {"i2v": ["i2v_fast_high", "i2v_fast_low"]},
+        "experts": {"i2v": ("anime_high", "anime_low")},
+        "dtype": "fp8_e4m3fn",              # the files are bf16 (28.6 GB each); fp8 on load fits a 24-32 GB card
+        "prompt_prefix": "Japanese anime style, ",
+        "negative_prefix": "3d, cg, photo, ",
         "defaults": {"width": 832, "height": 480, "seconds": 5, "fps": 16, "steps": 20, "cfg": 3.5, "shift": 8.0},
     },
 }
@@ -97,6 +122,8 @@ SIZES = {  # (label, width, height) presets per model; all multiples of 16 (32 f
     "wan22_14b": [("Landscape 832×480", 832, 480), ("Portrait 480×832", 480, 832), ("Square 640×640", 640, 640),
                   ("HD landscape 1280×720", 1280, 720), ("HD portrait 720×1280", 720, 1280)],
 }
+SIZES["wan22_14b_anime"] = SIZES["wan22_14b"]
+ATELIER_LORAS = {f.name for f in FILES.values() if f.kind == "loras"}   # the 4-step speed-ups, handled by Fast mode
 
 
 class VideoError(Exception):
@@ -122,6 +149,7 @@ class VideoRequest:
     seed: int = -1
     fast: bool = True
     image: str | None = None      # ComfyUI image reference for i2v
+    loras: list[dict[str, Any]] = field(default_factory=list)   # {name, strength, expert: high|low|both}
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -146,6 +174,8 @@ def normalize(body: dict[str, Any]) -> VideoRequest:
     model = str(body.get("model") or "wan22_5b")
     if model not in MODELS:
         raise VideoError("Unknown video model")
+    if mode not in MODELS[model]["needs"]:
+        raise VideoError(f"{MODELS[model]['label']} only does image to video")
     d = MODELS[model]["defaults"]
     positive = str(body.get("positive") or "").strip()
     if not positive:
@@ -164,15 +194,46 @@ def normalize(body: dict[str, Any]) -> VideoRequest:
         steps=int(_num(body.get("steps"), 4 if fast else d["steps"], 1, 60)),
         cfg=_num(body.get("cfg"), 1.0 if fast else d["cfg"], 1, 15),
         shift=_num(body.get("shift"), 5.0 if fast else d["shift"], 1, 20),
-        seed=int(_num(body.get("seed"), -1, -1, 2**53)), fast=fast, image=image if mode == "i2v" else None)
+        seed=int(_num(body.get("seed"), -1, -1, 2**53)), fast=fast, image=image if mode == "i2v" else None,
+        loras=_loras(body.get("loras")))
+
+
+def lora_expert(name: str) -> str:
+    """Wan 2.2 14B LoRAs usually come as a high-noise and a low-noise file; guess which from the name."""
+    n = re.sub(r"[^a-z0-9]+", " ", name.lower())
+    if re.search(r"\b(high|hi|hn|high noise)\b|highnoise|_h_", n):
+        return "high"
+    if re.search(r"\b(low|lo|ln|low noise)\b|lownoise", n):
+        return "low"
+    return "both"
+
+
+def _loras(raw: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or item.get("enabled") is False:
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name or name in ATELIER_LORAS or any(o["name"] == name for o in out):
+            continue
+        expert = item.get("expert") if item.get("expert") in ("high", "low", "both") else lora_expert(name)
+        out.append({"name": name, "strength": round(_num(item.get("strength"), 1.0, -2, 3), 3), "expert": expert})
+    return out[:MAX_LORAS]
 
 
 def build(req: VideoRequest, seed: int, prefix: str) -> tuple[dict[str, Any], list[Stage]]:
     """API-format ComfyUI graph for a video request."""
+    spec = MODELS[req.model]
     neg = req.negative.strip() or NEGATIVE_DEFAULT
+    positive = req.positive
+    if spec.get("prompt_prefix") and not positive.lower().startswith(spec["prompt_prefix"].strip(", ").lower()):
+        positive = spec["prompt_prefix"] + positive
+    if spec.get("negative_prefix"):
+        neg = spec["negative_prefix"] + neg
+    dtype = spec.get("dtype", "default")
     g: dict[str, Any] = {
         "te": {"class_type": "CLIPLoader", "inputs": {"clip_name": FILES["umt5"].name, "type": "wan", "device": "default"}},
-        "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": req.positive, "clip": ["te", 0]}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": positive, "clip": ["te", 0]}},
         "neg": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["te", 0]}},
     }
     if req.image:
@@ -180,7 +241,8 @@ def build(req: VideoRequest, seed: int, prefix: str) -> tuple[dict[str, Any], li
     stages: list[Stage] = []
     if req.model == "wan22_5b":
         g["unet"] = {"class_type": "UNETLoader", "inputs": {"unet_name": FILES["ti2v5b"].name, "weight_dtype": "default"}}
-        g["shift"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["unet", 0], "shift": req.shift}}
+        src = _add_loras(g, ["unet", 0], req.loras, "5b")
+        g["shift"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": src, "shift": req.shift}}
         g["vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": FILES["vae22"].name}}
         lat = {"vae": ["vae", 0], "width": req.width, "height": req.height, "length": req.length, "batch_size": 1}
         if req.image:
@@ -192,16 +254,17 @@ def build(req: VideoRequest, seed: int, prefix: str) -> tuple[dict[str, Any], li
         last = "ks"
         stages.append(Stage("ks", "Rendering frames", 10))
     else:
-        hi, lo = (("t2v_high", "t2v_low") if req.mode == "t2v" else ("i2v_high", "i2v_low"))
+        hi, lo = spec["experts"][req.mode]
         g["vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": FILES["vae21"].name}}
         for tag, key in (("h", hi), ("l", lo)):
-            g[f"unet_{tag}"] = {"class_type": "UNETLoader", "inputs": {"unet_name": FILES[key].name, "weight_dtype": "default"}}
+            g[f"unet_{tag}"] = {"class_type": "UNETLoader", "inputs": {"unet_name": FILES[key].name, "weight_dtype": dtype}}
             src = [f"unet_{tag}", 0]
             if req.fast:
                 lora = FILES[f"{req.mode}_fast_{'high' if tag == 'h' else 'low'}"].name
                 g[f"lora_{tag}"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": src, "lora_name": lora,
                                                                                      "strength_model": 1.0}}
                 src = [f"lora_{tag}", 0]
+            src = _add_loras(g, src, [x for x in req.loras if x["expert"] in ("both", "high" if tag == "h" else "low")], tag)
             g[f"shift_{tag}"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": src, "shift": req.shift}}
         pos, negr = ["pos", 0], ["neg", 0]
         if req.mode == "i2v":
@@ -230,6 +293,15 @@ def build(req: VideoRequest, seed: int, prefix: str) -> tuple[dict[str, Any], li
                                                        "format": "auto", "format.codec": "auto", "codec": "auto"}}
     stages.append(Stage("decode", "Decoding video", 1))
     return _renumber(g, stages)
+
+
+def _add_loras(g: dict[str, Any], src: list[Any], loras: list[dict[str, Any]], tag: str) -> list[Any]:
+    for i, lo in enumerate(loras):
+        key = f"user_lora_{tag}_{i}"
+        g[key] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": src, "lora_name": lo["name"],
+                                                                 "strength_model": lo["strength"]}}
+        src = [key, 0]
+    return src
 
 
 def _renumber(g: dict[str, Any], stages: list[Stage]) -> tuple[dict[str, Any], list[Stage]]:
@@ -276,10 +348,24 @@ class VideoStudio:
                     "fast_missing": [{"key": k, "file": FILES[k].name, "size": FILES[k].size} for k in fast_missing],
                     "downloading": [FILES[k].name for k in needs + fast if FILES[k].name in active],
                 }
-            models[key] = {"label": m["label"], "blurb": m["blurb"], "defaults": m["defaults"], "modes": modes,
+            models[key] = {"label": m["label"], "short": m.get("short", m["label"]),
+                           "blurb": m["blurb"], "defaults": m["defaults"], "modes": modes,
                            "sizes": [{"label": s[0], "width": s[1], "height": s[2]} for s in SIZES[key]]}
         return {"models": models, "comfy_online": self.app.monitor.online, "nodes": self._nodes_ok(),
-                "negative_default": NEGATIVE_DEFAULT}
+                "negative_default": NEGATIVE_DEFAULT, "loras": self.loras()}
+
+    def loras(self) -> list[dict[str, Any]]:
+        """LoRAs that can go on a Wan model: Wan ones first, then ones whose type Atelier couldn't tell."""
+        out = []
+        for e in self.app.library.entries("loras"):
+            arch = e.info.arch if e.info else "unknown"
+            if e.path.name in ATELIER_LORAS or arch not in ("wan", "unknown"):
+                continue
+            out.append({"name": e.name, "label": (e.civitai or {}).get("model_name") or e.path.stem, "file": e.path.name,
+                        "arch": arch, "triggers": e.triggers()[:8], "expert": lora_expert(e.path.name),
+                        "base_model": (e.civitai or {}).get("base_model")})
+        out.sort(key=lambda x: (x["arch"] != "wan", x["label"].lower(), x["file"].lower()))
+        return out
 
     def _nodes_ok(self) -> bool | None:
         if not self.app.monitor.online:
@@ -308,7 +394,12 @@ class VideoStudio:
     # ---------------------------------------------------------------- generate
     def generate(self, body: dict[str, Any]) -> dict[str, Any]:
         req = normalize(body)
-        st = self.status()["models"][req.model]["modes"][req.mode]
+        status = self.status()
+        known = {x["name"] for x in status["loras"]}
+        missing = [x["name"] for x in req.loras if x["name"] not in known]
+        if missing:
+            raise VideoError(f"LoRA not found: {missing[0]}. It may have been moved or deleted.")
+        st = status["models"][req.model]["modes"][req.mode]
         if not st["ready"]:
             raise VideoError("Download the model files first.", code="setup")
         if req.fast and not st["fast_ready"]:
@@ -324,6 +415,7 @@ class VideoStudio:
         summary = {"mode": req.mode, "video": True, "model": MODELS[req.model]["label"], "seed": seed,
                    "width": req.width, "height": req.height, "frames": req.length, "fps": req.fps,
                    "seconds": round(req.length / req.fps, 1), "fast": req.fast, "positive": req.positive[:400],
+                   "loras": [x["name"] for x in req.loras],
                    "request": {**body, "seed": seed}}
         job = Job(id=result["prompt_id"], created=time.time(),
                   title=f"{'Text' if req.mode == 't2v' else 'Image'} to video", summary=summary, stages=stages)
@@ -342,7 +434,8 @@ class VideoStudio:
                 with self._lock:
                     self.meta[rel] = {k: job.summary.get(k) for k in
                                       ("mode", "model", "seed", "width", "height", "frames", "fps", "seconds", "fast",
-                                       "positive", "request")} | {"created": time.time(), "elapsed": job.public().get("elapsed")}
+                                       "positive", "loras", "request")} \
+                    | {"created": time.time(), "elapsed": job.public().get("elapsed")}
         if added:
             with self._lock:
                 write_json_atomic(self.meta_file, self.meta)
