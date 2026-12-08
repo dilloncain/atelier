@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.6 — 2026-12-08
+
+### Fixed
+- **Create and Gallery could show old, deleted pictures instead of new ones.** After you deleted your newest images, ComfyUI reused their file names, and the browser kept showing its saved copies of the deleted pictures for up to a day. Images, thumbnails, videos and model previews now carry an ETag that changes whenever the file does. The browser checks it every time, and an unchanged picture still loads instantly. Copies saved by older versions are left behind too. Thanks to Sildar for finding the cause.
+
 ## 1.3.5 — 2026-12-08
 
 ### Fixed
