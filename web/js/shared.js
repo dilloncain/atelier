@@ -10,8 +10,10 @@ export function modelOptions(force = false) {
 }
 export function invalidateOptions() { optionsPromise = null; }
 
-export const thumbUrl = (id, w = 384) => `/api/gallery/thumb?id=${encodeURIComponent(id)}&w=${w}`;
-export const fileUrl = (id) => `/api/gallery/file?id=${encodeURIComponent(id)}`;
+// "r=2" leaves behind copies that older versions told the browser to keep for a day; the server now
+// revalidates every image by ETag, so a reused file name (after deleting the newest images) can't show an old picture.
+export const thumbUrl = (id, w = 384) => `/api/gallery/thumb?id=${encodeURIComponent(id)}&w=${w}&r=2`;
+export const fileUrl = (id) => `/api/gallery/file?id=${encodeURIComponent(id)}&r=2`;
 export const modelPreviewUrl = (kind, name) => `/api/models/preview?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
 
 /** Send settings (and optionally a source image) to the Create page. */
