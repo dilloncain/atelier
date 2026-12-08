@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.4 — 2026-12-08
+
+### Fixed
+- The "Krita is open" notice showed a huge info icon. It's now a small notice bar, and every icon has a sensible default size so this can't happen elsewhere.
+
+### Docs
+- The user guide (`Atelier Guide.pdf`) and the README cover everything up to this version: Video, Sort tags, Improve, Embeddings, size controls, wider Identify, Updates, and new troubleshooting tips. New screenshots throughout.
+
 ## 1.3.3 — 2026-12-08
 
 ### Changed

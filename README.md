@@ -6,9 +6,11 @@ Atelier is an all-in-one studio for ComfyUI on Windows. It:
 
 - starts and watches ComfyUI,
 - keeps your models organised and downloads new ones from Civitai and Hugging Face,
-- generates images from a calm, focused screen,
+- generates images from a calm, focused screen, and short videos with Wan 2.2,
+- reads a prompt back out of any picture,
 - keeps every image in a searchable gallery,
-- sets up the Krita AI Diffusion plugin so Krita uses the same ComfyUI and models.
+- sets up the Krita AI Diffusion plugin so Krita uses the same ComfyUI and models,
+- updates itself from this page's Releases.
 
 ComfyUI stays the engine. Atelier is the studio around it. You can still open ComfyUI's own node editor whenever you want, and Krita connects to that same server.
 
@@ -16,12 +18,12 @@ ComfyUI stays the engine. Atelier is the studio around it. You can still open Co
 
 Get **`Atelier-x.y.z.zip`** from the [latest release](https://github.com/dilloncain/atelier/releases/latest). Right-click the zip, choose **Properties → Unblock → OK**, then extract it anywhere (for example `C:\AI\Atelier`).
 
-You need Windows 10 or 11, an NVIDIA GPU is best, and Chrome or Edge for the app window. If you don't have ComfyUI yet, setup can install it.
+You need Windows 10 or 11, an NVIDIA GPU is best, and Chrome or Edge for the app window. If you don't have ComfyUI yet, setup can install it. The full user guide is `Atelier Guide.pdf` in the zip.
 
 | | |
 |---|---|
-| ![Image to prompt](docs/describe.jpg) | ![Library](docs/library.jpg) |
-| ![Gallery](docs/gallery.jpg) | |
+| ![Video](docs/video.jpg) | ![Image to prompt](docs/describe.jpg) |
+| ![Library](docs/library.jpg) | ![Gallery](docs/gallery.jpg) |
 
 ## First-time setup
 
@@ -30,7 +32,7 @@ You need Windows 10 or 11, an NVIDIA GPU is best, and Chrome or Edge for the app
 
 Run **`Setup Atelier.bat`** once. It asks how you want to connect ComfyUI:
 
-1. **I already have ComfyUI**: setup searches your drives and lists what it finds; if it isn't listed, a folder picker opens. Choose the folder that contains ComfyUI's `main.py` (for the portable build, the `ComfyUI_windows_portable` folder also works). Atelier uses that ComfyUI and its Python.
+1. **I already have ComfyUI**: setup searches your drives and lists what it finds. If yours isn't listed, paste its path (any file or folder inside it works) or use the folder picker. Choose the folder that contains ComfyUI's `main.py` (for the portable build, the `ComfyUI_windows_portable` folder also works). Atelier uses that ComfyUI and its Python.
 2. **Install ComfyUI for me**: setup downloads the official ComfyUI Windows portable build for your GPU (about 2 GB; it includes Python and PyTorch) into this folder. It can also add the extra nodes the Krita plugin needs.
 3. **Skip**: you can set it later in **Settings → Locate ComfyUI → Find it for me**.
 
@@ -68,21 +70,24 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
     - **Wildcards**: `__name__` picks a random line from a text file
     - **History**: every generation is kept, and you can star entries
     - **Recipes**: a whole setup saved under a name
+    - **Embeddings**: your textual inversions, one click to add
     - **Preview**: the exact prompt that will be sent
+    - **Sort tags** and **Improve** (below)
   - Inline random choices: `{red|blue}`, `{2$$a|b|c}`, `{1-3$$a|b|c|d}`, and weighted `{3::often|1::rarely}`.
   - The **×** in the corner of each prompt box clears it (with Undo).
   - **Sort tags** (the list button) reorders tags the way the model expects: quality, who, character, series, artist, appearance, clothing, pose, framing, setting, lighting, style for Illustrious and NoobAI, or score tags first for Pony.
   - **Improve** (the wand) expands a short idea into a full prompt with your local Qwen3.5 model (download one on the Image to prompt page).
   - *Quality tags* and *Standard negative* add each model's recommended prefix and negative. Switch them off to write your own.
 - **Embeddings**: the tag button in the prompt toolbar lists your embeddings (textual inversions). Click one to add it as `embedding:name`; negative ones like EasyNegative go into the negative prompt. You can also type `emb…` for suggestions, or use *Add to prompt* in the Library.
-- **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here.
+- **Size**: presets, exact width and height, and swap, in Text to image and Image to image. In Image to image, the crop button matches the source image's shape, and Atelier tells you when the source will be cropped to fit.
+- **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here. Upscale has 1.5×, 2×, 3× and 4× buttons that show the final size.
 - **Hi-res fix**: renders, then upscales and refines, using an upscale model or a fast latent upscale.
 - **Compare grid**: tries several values of CFG, steps, sampler, LoRA strength and more side by side, all with the same seed.
-- **Generate** with **Ctrl+Enter**. **Esc** stops the current image. The gilt frame around the canvas fills as the image renders. Results collect in the strip below, and each one offers *Reuse settings*, *Vary*, *Image to image*, *Upscale*, *Krita* and *Lock seed*.
+- **Generate** with **Ctrl+Enter**. **Esc** stops the current image. The gilt frame around the canvas fills as the image renders. Results collect in the strip below, and each one offers *Reuse settings*, *Vary*, *Image to image*, *Upscale*, *Image to video*, *Image to prompt*, *Krita* and *Lock seed*.
 
 Every image Atelier makes carries its full settings inside the PNG. *Reuse settings* also reads images made in ComfyUI and A1111-style tools.
 
-## Text to video and Image to video
+## Video
 
 The **Video** page (with *Text to video* and *Image to video* tabs) makes short clips with **Wan 2.2**, using ComfyUI's built-in video nodes.
 
@@ -143,6 +148,8 @@ Close Krita before applying fixes: Krita rewrites its settings when it exits.
   - the live log.
 - **Settings**:
   - Your Civitai and Hugging Face keys are encrypted with your Windows account (DPAPI).
+  - **Locate ComfyUI**: find it automatically or paste its path. **Models from other apps** links model folders from Automatic1111, Forge and others.
+  - **Updates**: how Atelier handles new versions (see below).
   - ComfyUI options: auto-start, auto-restart after crashes, and re-applying Atelier's fix for ComfyUI issue #14365 after updates.
   - Live preview quality, output folder, tag suggestions and download behaviour.
 
@@ -164,6 +171,8 @@ Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is 
 | Wildcards (one option per line) | `data\wildcards\*.txt` |
 | Atelier and ComfyUI logs | `logs\` |
 | Generated images | `<ComfyUI>\output\atelier\<date>\` |
+| Videos | `<ComfyUI>\output\atelier\video\<date>\` |
+| Files replaced by updates (backups) | `data\updates\` |
 | Model info and previews | next to each model, as `<name>.civitai.info` and `<name>.preview.jpg` |
 
 ## For developers
