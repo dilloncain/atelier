@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.5 — 2026-12-08
+
+### Fixed
+- **Atelier wouldn't start from a fresh download.** The release zips since 1.2.0 left out `atelier\data\` and `atelier\tools\`, because the build skipped every folder named `data` or `tools` instead of only the top-level ones. Fresh installs crashed at start with "No such file … krita_requirements.json", and the image tagger and thumbnails were missing too. Installs that were updated in the app weren't affected. Thanks to Sildar for tracking it down.
+- The release build now refuses to make a zip that's missing any app file, and a test checks this.
+
 ## 1.3.4 — 2026-12-08
 
 ### Fixed
