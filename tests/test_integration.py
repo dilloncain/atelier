@@ -1,0 +1,394 @@
+"""End-to-end: Atelier against a mock ComfyUI over real HTTP + WebSocket."""
+
+from __future__ import annotations
+
+import json
+import socket
+import time
+import unittest
+import urllib.request
+
+from tests.helpers import Env
+
+
+def wait_for(fn, timeout=10.0, interval=0.05):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = fn()
+        if last:
+            return last
+        time.sleep(interval)
+    raise AssertionError(f"timed out; last value: {last!r}")
+
+
+class IntegrationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.env = Env()
+        cls.env.wait_online()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.env.close()
+
+    def wait_job(self, job_id, states=("done", "error", "interrupted", "lost")):
+        def check():
+            st, data = self.env.get("/api/jobs")
+            job = next((j for j in data["jobs"] if j["id"] == job_id), None)
+            return job if job and job["state"] in states else None
+        return wait_for(check, 15)
+
+    # -- basics -------------------------------------------------------------------------
+    def test_health_and_state(self):
+        st, data = self.env.get("/api/health")
+        self.assertEqual(st, 200)
+        self.assertEqual(data["app"], "atelier")
+        st, state = self.env.get("/api/state")
+        self.assertTrue(state["comfy"]["online"])
+        self.assertEqual(state["comfy"]["gpu"], "NVIDIA GeForce RTX 5090")
+
+    def test_model_options_detect_architectures(self):
+        st, data = self.env.get("/api/models/options")
+        self.assertEqual(st, 200)
+        archs = {m["name"]: m["arch"] for m in data["models"]}
+        self.assertEqual(archs["noobAI-XL-vpred-1.0.safetensors"], "sdxl_vpred")
+        self.assertEqual(archs["wai-illustrious-SDXL.safetensors"], "sdxl")
+        self.assertEqual(archs["Checkpoint.safetensors"], "sd15")
+        self.assertEqual(archs["z_image_turbo_bf16.safetensors"], "zimage")
+        loras = {l["name"]: l for l in data["loras"]}
+        self.assertEqual(loras["add-detail-xl.safetensors"]["arch"], "sdxl")
+        self.assertEqual(loras["sd15-style.safetensors"]["arch"], "sd15")
+        self.assertIn("TPLV1", loras["add-detail-xl.safetensors"]["training_tags"])
+        self.assertIn("res_multistep", data["samplers"])
+        self.assertTrue(data["live"])
+
+    # -- security ----------------------------------------------------------------------------
+    def test_post_without_csrf_header_is_rejected(self):
+        req = urllib.request.Request(self.env.base + "/api/models/refresh", data=b"{}", method="POST",
+                                     headers={"Content-Type": "text/plain"})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_foreign_origin_and_host_are_rejected(self):
+        st, _ = self.env.request("POST", "/api/models/refresh", {}, headers={"Origin": "https://evil.example"})
+        self.assertEqual(st, 403)
+        sock = socket.create_connection(("127.0.0.1", self.env.port), timeout=5)
+        sock.sendall(b"GET /api/health HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")
+        reply = sock.recv(200)
+        sock.close()
+        self.assertIn(b" 403 ", reply)
+
+    def test_path_traversal_blocked(self):
+        st, _ = self.env.get("/api/gallery/file?id=../../etc/passwd")
+        self.assertEqual(st, 404)
+        st, _ = self.env.get("/%2e%2e/%2e%2e/etc/passwd")
+        self.assertIn(st, (404, 403))
+
+    # -- generation -------------------------------------------------------------------------
+    def test_generate_sdxl_with_lora_hires_and_metadata(self):
+        req = {"model": "noobAI-XL-vpred-1.0.safetensors", "arch": "sdxl_vpred",
+               "positive": "1girl, {red|blue} hair, #disabled tag", "negative": "lowres",
+               "loras": [{"name": "add-detail-xl.safetensors", "strength": 0.8, "triggers": ["TPLV1"]}],
+               "steps": 6, "cfg": 5.5, "sampler": "euler", "scheduler": "normal", "width": 832, "height": 1216,
+               "seed": 1234, "styles": ["builtin-4"],
+               "hires": {"enabled": True, "method": "model", "upscaler": "4x_NMKD-Superscale-SP_178000_G.pth",
+                         "scale": 1.5, "denoise": 0.4, "steps": 4}}
+        st, data = self.env.post("/api/generate", {"request": req})
+        self.assertEqual(st, 200, data)
+        job_id = data["jobs"][0]["id"]
+        job = self.wait_job(job_id)
+        self.assertEqual(job["state"], "done", job)
+        self.assertEqual(job["progress"], 1.0)
+        graph = self.env.mock.submitted[-1]["prompt"]
+        classes = [n["class_type"] for n in graph.values()]
+        self.assertIn("LoraLoader", classes)
+        self.assertIn("ImageUpscaleWithModel", classes)
+        self.assertEqual(classes.count("KSampler"), 2)
+        positive = next(n["inputs"]["text"] for n in graph.values() if n.get("_meta", {}).get("title") == "Positive")
+        self.assertIn("TPLV1", positive)
+        self.assertNotIn("disabled tag", positive)
+        self.assertTrue("red hair" in positive or "blue hair" in positive)
+        self.assertIn("cinematic lighting", positive)  # style applied
+        self.assertIn("masterpiece", positive)          # quality tags from the profile
+        negative = next(n["inputs"]["text"] for n in graph.values() if n.get("_meta", {}).get("title") == "Negative")
+        self.assertIn("loli", negative)                 # safety negatives always added
+        extra = self.env.mock.submitted[-1]["extra_data"]
+        self.assertEqual(extra["extra_pnginfo"]["atelier"]["seed"], 1234)
+        self.assertIn(extra.get("preview_method"), ("latent2rgb", "taesd"))
+
+        def gallery_has():
+            st, g = self.env.get("/api/gallery?limit=5")
+            return g["items"] if g["total"] else None
+        items = wait_for(gallery_has)
+        st, details = self.env.get("/api/gallery/details?id=" + items[0]["id"])
+        self.assertEqual(details["info"]["source"], "atelier")
+        self.assertEqual(details["info"]["seed"], 1234)
+        st, thumb = self.env.get(f"/api/gallery/thumb?id={items[0]['id']}&w=256")
+        self.assertEqual(st, 200)
+        self.assertTrue(thumb[:4] in (b"RIFF", b"\x89PNG"))
+        st, hist = self.env.get("/api/prompt/history")
+        self.assertTrue(any("{red|blue}" in h["positive"] for h in hist["items"]))
+
+    def test_generate_zimage_graph(self):
+        req = {"model": "z_image_turbo_bf16.safetensors", "model_kind": "diffusion", "positive": "a fox",
+               "steps": 3, "cfg": 1.0, "sampler": "res_multistep", "scheduler": "simple", "seed": 7,
+               "width": 1000, "height": 1000}
+        st, data = self.env.post("/api/generate", {"request": req})
+        self.assertEqual(st, 200, data)
+        self.assertEqual(self.wait_job(data["jobs"][0]["id"])["state"], "done")
+        graph = self.env.mock.submitted[-1]["prompt"]
+        by_class = {n["class_type"]: n for n in graph.values()}
+        self.assertEqual(by_class["CLIPLoader"]["inputs"]["clip_name"], "qwen_3_4b.safetensors")
+        self.assertEqual(by_class["CLIPLoader"]["inputs"]["type"], "lumina2")
+        self.assertEqual(by_class["VAELoader"]["inputs"]["vae_name"], "ae.safetensors")
+        self.assertEqual(by_class["EmptySD3LatentImage"]["inputs"]["width"], 1008)  # rounded to /16
+        self.assertIn("ModelSamplingAuraFlow", by_class)
+        neg = next(n["inputs"]["text"] for n in graph.values() if n.get("_meta", {}).get("title") == "Negative")
+        self.assertEqual(neg, "")  # CFG 1: no negative / safety terms needed
+
+    def test_count_and_compare_grid(self):
+        base = {"model": "wai-illustrious-SDXL.safetensors", "positive": "a cat", "steps": 2, "seed": 50,
+                "sampler": "euler", "scheduler": "normal"}
+        st, data = self.env.post("/api/generate", {"request": base, "count": 3, "seed_mode": "increment"})
+        self.assertEqual(st, 200, data)
+        seeds = [j["summary"]["seed"] for j in data["jobs"]]
+        self.assertEqual(seeds, [50, 51, 52])
+        variants = [{"label": {"x": f"cfg {c}"}, "overrides": {"cfg": c}} for c in (4, 6)]
+        st, data = self.env.post("/api/generate", {"request": base, "variants": variants})
+        self.assertEqual(st, 200, data)
+        self.assertEqual(len(data["jobs"]), 2)
+        self.assertEqual(data["jobs"][0]["variant"], {"x": "cfg 4"})
+        for j in data["jobs"]:
+            self.wait_job(j["id"])
+
+    def test_incompatible_lora_warning(self):
+        req = {"model": "noobAI-XL-vpred-1.0.safetensors", "positive": "x", "steps": 2,
+               "loras": [{"name": "sd15-style.safetensors", "strength": 1}], "scheduler": "karras"}
+        st, data = self.env.post("/api/generate", {"request": req})
+        self.assertEqual(st, 200, data)
+        self.assertTrue(any("won't work" in n for n in data["notes"]), data["notes"])
+        self.assertTrue(any("karras" in n for n in data["notes"]), data["notes"])
+        self.wait_job(data["jobs"][0]["id"])
+
+    def test_validation_errors(self):
+        st, data = self.env.post("/api/generate", {"request": {"positive": "x"}})
+        self.assertEqual(st, 400)
+        self.assertEqual(data["detail"]["field"], "model")
+        st, data = self.env.post("/api/generate", {"request": {"model": "noobAI-XL-vpred-1.0.safetensors",
+                                                               "sampler": "nonsense"}})
+        self.assertEqual(st, 400)
+        self.assertIn("Sampler", data["error"])
+
+    def test_cancel_running_job(self):
+        self.env.mock.step_delay = 0.05
+        try:
+            st, data = self.env.post("/api/generate", {"request": {
+                "model": "wai-illustrious-SDXL.safetensors", "positive": "x", "steps": 80}})
+            job_id = data["jobs"][0]["id"]
+            wait_for(lambda: (self.env.get("/api/jobs")[1]["jobs"][0]["state"] == "running") or None)
+            st, _ = self.env.post(f"/api/jobs/{job_id}/cancel")
+            self.assertEqual(st, 200)
+            self.assertEqual(self.wait_job(job_id)["state"], "interrupted")
+        finally:
+            self.env.mock.step_delay = 0.005
+
+    def test_execution_error_is_reported(self):
+        self.env.mock.fail_next = True
+        st, data = self.env.post("/api/generate", {"request": {
+            "model": "wai-illustrious-SDXL.safetensors", "positive": "x", "steps": 2}})
+        job = self.wait_job(data["jobs"][0]["id"])
+        self.assertEqual(job["state"], "error")
+        self.assertIn("disk full", job["error"])
+
+    def test_live_preview_available(self):
+        st, data = self.env.post("/api/generate", {"request": {
+            "model": "wai-illustrious-SDXL.safetensors", "positive": "x", "steps": 3}})
+        self.wait_job(data["jobs"][0]["id"])
+        st, body = self.env.get("/api/preview")
+        self.assertEqual(st, 200)
+        self.assertTrue(body.startswith(b"\xff\xd8"))
+
+    def test_sse_stream_sends_hello_and_jobs(self):
+        req = urllib.request.Request(self.env.base + "/api/events")
+        resp = urllib.request.urlopen(req, timeout=10)
+        try:
+            first = b""
+            while b"\n\n" not in first:
+                first += resp.read1(4096) if hasattr(resp, "read1") else resp.read(1)
+            buf = first
+            self.env.post("/api/generate", {"request": {"model": "wai-illustrious-SDXL.safetensors",
+                                                        "positive": "x", "steps": 2}})
+            deadline = time.time() + 10
+            while b"event: job" not in buf and time.time() < deadline:
+                buf += resp.read1(65536)
+            self.assertIn(b"event: hello", buf)
+            self.assertIn(b"event: job", buf)
+        finally:
+            resp.close()
+
+    # -- prompt tools ---------------------------------------------------------------------
+    def test_prompt_preview_and_snippets(self):
+        st, snip = self.env.post("/api/prompt/snippets", {"name": "mylook", "text": "silver hair, {calm|smug} face"})
+        self.assertEqual(st, 200, snip)
+        st, data = self.env.post("/api/prompt/preview", {"request": {
+            "model": "wai-illustrious-SDXL.safetensors", "positive": "@mylook, 1girl", "negative": "",
+            "seed": 3, "cfg": 6, "quality": False}})
+        self.assertEqual(st, 200)
+        self.assertTrue(data["positive"].startswith("silver hair"))
+        self.assertNotIn("{", data["positive"])
+        st, bad = self.env.post("/api/prompt/snippets", {"name": "1bad name", "text": "x"})
+        self.assertEqual(st, 400)
+
+    def test_wildcards_crud(self):
+        st, data = self.env.post("/api/prompt/wildcards/file", {"name": "hair/colour", "text": "red\nblue\n"})
+        self.assertEqual(st, 200)
+        self.assertTrue(any(i["name"] == "hair/colour" and i["count"] == 2 for i in data["items"]))
+        st, data = self.env.post("/api/prompt/wildcards/file", {"name": "../escape", "text": "x"})
+        self.assertEqual(st, 400)
+
+    def test_favorites_and_recipes(self):
+        st, data = self.env.post("/api/prompt/favorites/tag", {"tag": "rim light"})
+        self.assertTrue(data["favorite"])
+        st, data = self.env.post("/api/prompt/favorites/tag", {"tag": "rim light"})
+        self.assertFalse(data["favorite"])
+        st, recipes = self.env.get("/api/recipes")
+        self.assertTrue(any(r["name"] == "Yoruichi" for r in recipes["items"]))
+
+    # -- other services ---------------------------------------------------------------------
+    def test_doctor_detects_and_applies_patch(self):
+        st, data = self.env.get("/api/doctor")
+        patch = next(c for c in data["checks"] if c["id"].startswith("patch:"))
+        self.assertEqual(patch["status"], "error")
+        st, res = self.env.post("/api/doctor/fix", {"action": patch["action"]["id"]})
+        self.assertEqual(st, 200, res)
+        st, data = self.env.get("/api/doctor")
+        patch = next(c for c in data["checks"] if c["id"].startswith("patch:"))
+        self.assertEqual(patch["status"], "ok")
+        previews = next(c for c in data["checks"] if c["id"] == "previews")
+        self.assertEqual(previews["status"], "warn")
+
+    def test_krita_status_runs(self):
+        st, data = self.env.get("/api/krita")
+        self.assertEqual(st, 200, data)
+        groups = {g["id"]: g for g in data["models"]}
+        self.assertTrue(groups["zimage"]["ready"])          # ae + qwen_3_4b present
+        self.assertTrue(groups["illu"]["ready"])            # only the "all" requirements
+        self.assertFalse(groups["sdxl"]["ready"])           # clip vision, IP-Adapter, ... missing
+        missing = {i["name"] for i in groups["sdxl"]["items"] if not i["found"]}
+        self.assertIn("CLIP Vision", missing)
+        nodes = next(c for c in data["checks"] if c["id"] == "nodes")
+        self.assertTrue(nodes["ok"])
+
+    def test_settings_roundtrip_and_validation(self):
+        st, data = self.env.post("/api/settings", {"max_parallel_downloads": 3, "preview_method": "bogus"})
+        self.assertEqual(st, 200)
+        self.assertEqual(data["settings"]["max_parallel_downloads"], 3)
+        self.assertTrue(any("preview_method" in e for e in data["errors"]))
+        st, data = self.env.post("/api/settings/secret", {"name": "huggingface", "value": "hf_secret_value_123"})
+        self.assertTrue(data["secrets"]["huggingface"]["set"])
+        self.assertNotIn("secret_value", json.dumps(data))
+
+    def test_upload_and_gallery_source(self):
+        from tests.mock_comfy import make_png
+        tmp = self.env.tmp / "src.png"
+        make_png(tmp, 96, 64)
+        st, data = self.env.request("POST", "/api/upload?name=sketch.png", raw=tmp.read_bytes(),
+                                    headers={"Content-Type": "image/png"})
+        self.assertEqual(st, 200, data)
+        self.assertTrue(data["name"].startswith("atelier/sketch-"))
+        self.assertEqual((data["width"], data["height"]), (96, 64))
+        st, bad = self.env.request("POST", "/api/upload?name=x.png", raw=b"not an image",
+                                   headers={"Content-Type": "image/png"})
+        self.assertEqual(st, 400)
+        req = {"mode": "img2img", "model": "wai-illustrious-SDXL.safetensors", "positive": "x", "steps": 2,
+               "source_image": data["name"], "denoise": 0.5}
+        st, gen = self.env.post("/api/generate", {"request": req})
+        self.assertEqual(st, 200, gen)
+        self.wait_job(gen["jobs"][0]["id"])
+        graph = self.env.mock.submitted[-1]["prompt"]
+        self.assertIn("VAEEncode", [n["class_type"] for n in graph.values()])
+
+    def test_upscale_mode(self):
+        from tests.mock_comfy import make_png
+        make_png(self.env.comfy_root / "input" / "atelier" / "up.png", 100, 50)
+        req = {"mode": "upscale", "source_image": "atelier/up.png",
+               "upscale": {"upscaler": "4x_NMKD-Superscale-SP_178000_G.pth", "scale": 2}}
+        st, gen = self.env.post("/api/generate", {"request": req})
+        self.assertEqual(st, 200, gen)
+        self.wait_job(gen["jobs"][0]["id"])
+        graph = self.env.mock.submitted[-1]["prompt"]
+        scale = next(n for n in graph.values() if n["class_type"] == "ImageScale")
+        self.assertEqual((scale["inputs"]["width"], scale["inputs"]["height"]), (200, 104))
+
+    def test_gallery_favorites_boards_delete(self):
+        st, gen = self.env.post("/api/generate", {"request": {"model": "wai-illustrious-SDXL.safetensors",
+                                                              "positive": "board test", "steps": 2}})
+        self.wait_job(gen["jobs"][0]["id"])
+        st, g = wait_for(lambda: (lambda r: r if r[1]["total"] else None)(self.env.get("/api/gallery?q=board")))
+        item = g["items"][0]["id"]
+        self.env.post("/api/gallery/favorite", {"id": item, "value": True})
+        st, favs = self.env.get("/api/gallery?favorites=1")
+        self.assertIn(item, [i["id"] for i in favs["items"]])
+        st, board = self.env.post("/api/gallery/boards", {"name": "Keepers"})
+        self.env.post(f"/api/gallery/boards/{board['id']}", {"add": [item]})
+        st, inboard = self.env.get(f"/api/gallery?board={board['id']}")
+        self.assertEqual([i["id"] for i in inboard["items"]], [item])
+        st, res = self.env.post("/api/gallery/delete", {"ids": [item]})
+        self.assertEqual(res["removed"], [item])
+        st, after = self.env.get("/api/gallery?favorites=1")
+        self.assertNotIn(item, [i["id"] for i in after["items"]])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class DescribeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.env = Env()
+        cls.env.wait_online()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.env.close()
+
+    def test_status_and_setup_requirements(self):
+        st, data = self.env.get("/api/describe/status")
+        self.assertEqual(st, 200)
+        self.assertFalse(data["tagger"]["model"])
+        self.assertEqual(len(data["vlm"]["downloads"]), 3)
+        st, data = self.env.post("/api/describe/text", {"image": "missing.png", "model": "x", "instruction": "hi"})
+        self.assertEqual(st, 404)
+
+    def test_description_runs_through_comfyui(self):
+        from tests.mock_comfy import make_png
+        te = self.env.comfy_root / "models" / "text_encoders"
+        te.mkdir(parents=True, exist_ok=True)
+        from tests.helpers import write_safetensors
+        write_safetensors(te / "qwen3.5_2b_bf16.safetensors", {"model.embed_tokens.weight": (8, 4)})
+        self.env.post("/api/models/refresh", {})
+        inp = self.env.comfy_root / "input" / "atelier"
+        inp.mkdir(parents=True, exist_ok=True)
+        make_png(inp / "src.png", 32, 32)
+        st, data = self.env.get("/api/describe/status")
+        self.assertIn("qwen3.5_2b_bf16.safetensors", data["vlm"]["models"])
+        st, data = self.env.post("/api/describe/text", {"image": "atelier/src.png", "model": "qwen3.5_2b_bf16.safetensors",
+                                                         "instruction": "Describe it."})
+        self.assertEqual(st, 200, data)
+        self.assertIn("mountain lake", data["text"])
+        graph = list(self.env.mock.prompts.values())[-1]["prompt"]
+        self.assertEqual(graph["3"]["class_type"], "TextGenerateV2")
+        self.assertEqual(graph["3"]["inputs"]["images.image1"], ["1", 0])
+        self.assertEqual(graph["2"]["inputs"]["clip_name"], "qwen3.5_2b_bf16.safetensors")
+
+    def test_tagger_without_model_asks_for_setup(self):
+        from tests.mock_comfy import make_png
+        inp = self.env.comfy_root / "input" / "atelier"
+        inp.mkdir(parents=True, exist_ok=True)
+        make_png(inp / "t.png", 32, 32)
+        st, data = self.env.post("/api/describe/tags", {"image": "atelier/t.png"})
+        self.assertEqual(st, 409)
+        self.assertEqual(data.get("code"), "setup")

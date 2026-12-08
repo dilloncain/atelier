@@ -1,0 +1,484 @@
+"""Focused unit tests for the pure parts of Atelier."""
+
+from __future__ import annotations
+
+import json
+import random
+import shutil
+import socket
+import struct
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from atelier import prompts
+from atelier.comfy import workflows
+from atelier.comfy.client import format_prompt_error
+from atelier.comfy.patching import load_builtin_patches
+from atelier.comfy.ws import WebSocketClient, WebSocketClosed, accept_key
+from atelier.config import coerce_settings
+from atelier.httpd import ApiError, Router, SecurityPolicy
+from atelier.krita import find_model, read_ini_value, set_ini_value
+from atelier.models.civitai import parse_ref, small_image
+from atelier.models.huggingface import parse_hf_url
+from atelier.models.inspect import compatible, inspect_file
+from atelier.pnginfo import image_size, parse_a1111, read_generation_info, summarize_comfy_graph
+from atelier.secrets import SecretStore
+from atelier.tags import TagIndex
+from atelier.util import safe_join, sanitize_filename
+from atelier.winutil import parse_netstat_pid
+from tests.helpers import REPO, write_safetensors
+from tests.mock_comfy import make_png
+
+FIXTURE = REPO / "tests" / "fixtures" / "model_management_upstream.py"
+
+
+class TempDirTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class PatchTests(TempDirTest):
+    def test_patch_roundtrip_on_real_upstream_file(self):
+        if not FIXTURE.exists():
+            self.skipTest("fixture missing")
+        patch = load_builtin_patches(REPO / "atelier" / "comfy" / "patches")[0]
+        root = self.tmp / "ComfyUI"
+        (root / "comfy").mkdir(parents=True)
+        target = root / "comfy" / "model_management.py"
+        target.write_bytes(FIXTURE.read_text().replace("\n", "\r\n").encode())  # Windows checkout
+        self.assertEqual(patch.status(root), "applicable")
+        backup = patch.apply(root)
+        self.assertTrue(backup.exists())
+        text = target.read_bytes().decode()
+        self.assertIn("\r\n", text)
+        self.assertNotIn("\n\n\r", text)
+        self.assertEqual(patch.status(root), "applied")
+        with self.assertRaises(ValueError):
+            patch.apply(root)
+
+    def test_diverged_code_is_left_alone(self):
+        patch = load_builtin_patches(REPO / "atelier" / "comfy" / "patches")[0]
+        root = self.tmp / "C"
+        (root / "comfy").mkdir(parents=True)
+        (root / "comfy" / "model_management.py").write_text("def free_memory():\n    pass\n")
+        self.assertEqual(patch.status(root), "diverged")
+
+
+class PromptTests(unittest.TestCase):
+    def test_variants_counts_weights_and_joiners(self):
+        rng = random.Random(1)
+        out = prompts.resolve_random("{2$$ and $$a|b|c}", rng)
+        self.assertEqual(len(out.split(" and ")), 2)
+        out = prompts.resolve_random("{0::never|1::always}", random.Random(5))
+        self.assertEqual(out, "always")
+        out = prompts.resolve_random("{1-3$$x|y|z}", random.Random(2))
+        self.assertTrue(1 <= len(out.split(", ")) <= 3)
+        self.assertEqual(prompts.resolve_random("{no pipe here}", rng), "{no pipe here}")
+
+    def test_nested_and_seeded(self):
+        a = prompts.resolve_random("{red|{light|dark} blue} hair", random.Random(9))
+        b = prompts.resolve_random("{red|{light|dark} blue} hair", random.Random(9))
+        self.assertEqual(a, b)
+        self.assertNotIn("{", a)
+
+    def test_disabled_and_tidy(self):
+        self.assertEqual(prompts.tidy(prompts.strip_disabled("a, #b, (c, #d:1.2), e,, ")), "a, (c, #d:1.2), e")
+
+    def test_safety_negative_and_cfg1(self):
+        r = prompts.resolve("x", "lowres", prompts.ResolveContext(seed=1))
+        self.assertIn("loli", r.negative)
+        r = prompts.resolve("x", "lowres", prompts.ResolveContext(seed=1, use_negative=False))
+        self.assertNotIn("loli", r.negative)
+        self.assertTrue(r.notes)
+
+    def test_snippet_recursion_guard(self):
+        notes: list[str] = []
+        out = prompts.expand_snippets("@a", {"a": "@b", "b": "@a"}, notes)
+        self.assertIn("@", out)
+        self.assertTrue(notes)
+
+    def test_merge_unique_and_escape(self):
+        self.assertEqual(prompts.merge_unique("a, b", ["b, c"]), "a, b, c")
+        self.assertEqual(prompts.escape_tag("yoruichi_(bleach)"), "yoruichi \\(bleach\\)")
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_normalize_clamps(self):
+        r = workflows.normalize({"model": "m.safetensors", "width": 99999, "height": 10, "steps": 9999,
+                                 "cfg": -3, "batch": 50})
+        self.assertEqual((r.width, r.height, r.steps, r.cfg, r.batch), (4096, 256, 200, 0.0, 16))
+
+    def test_graph_links_are_valid(self):
+        for mode, extra in (("txt2img", {}), ("img2img", {"source_image": "a.png", "batch": 2}),
+                            ("upscale", {"source_image": "a.png", "upscale": {"upscaler": "u.pth", "refine": True}})):
+            req = workflows.normalize({"mode": mode, "model": "m.safetensors", "loras": [{"name": "l.safetensors"}],
+                                       "hires": {"enabled": True, "method": "latent"}, "clip_skip": 2, **extra})
+            built = workflows.build(req, "pos", "neg", seed=1, source_size=(100, 100))
+            g = built.graph
+            for nid, node in g.items():
+                for v in node["inputs"].values():
+                    if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str):
+                        self.assertIn(v[0], g, f"{mode}: node {nid} links to missing {v[0]}")
+            self.assertTrue(any(n["class_type"] == "SaveImage" for n in g.values()))
+
+    def test_overrides_whitelist(self):
+        out = workflows.apply_overrides({"cfg": 5, "loras": [{"name": "a", "strength": 1}]},
+                                        {"cfg": 7, "lora_strength": {"index": 0, "value": 0.5}})
+        self.assertEqual(out["cfg"], 7)
+        self.assertEqual(out["loras"][0]["strength"], 0.5)
+        with self.assertRaises(workflows.ValidationError):
+            workflows.apply_overrides({}, {"__class__": 1})
+
+    def test_prompt_error_formatting(self):
+        msg = format_prompt_error({"error": {"message": "Prompt outputs failed validation"},
+                                   "node_errors": {"3": {"class_type": "KSampler", "errors": [
+                                       {"message": "Value not in list", "details": "sampler_name: 'x'"}]}}})
+        self.assertIn("KSampler: Value not in list", msg)
+
+
+class InspectTests(TempDirTest):
+    def test_lora_zimage_by_shape(self):
+        p = self.tmp / "z.safetensors"
+        write_safetensors(p, {"diffusion_model.layers.0.attention.qkv.lora_A.weight": ("BF16", [16, 3840]),
+                              "diffusion_model.layers.0.attention.qkv.lora_B.weight": ("BF16", [11520, 16])})
+        self.assertEqual(inspect_file(p, "loras").arch, "zimage")
+
+    def test_vae_channels_and_garbage(self):
+        p = self.tmp / "v.safetensors"
+        write_safetensors(p, {"decoder.conv_in.weight": ("F32", [512, 4, 3, 3])})
+        info = inspect_file(p, "vae")
+        self.assertEqual((info.role, info.latent_channels), ("vae", 4))
+        bad = self.tmp / "bad.safetensors"
+        bad.write_bytes(b"\xff" * 64)
+        self.assertIsNotNone(inspect_file(bad, "checkpoints").error)
+        pk = self.tmp / "u.pth"
+        pk.write_bytes(b"PK")
+        self.assertEqual(inspect_file(pk, "upscale_models").format, "pickle")
+
+    def test_compatibility(self):
+        self.assertTrue(compatible("sdxl", "sdxl_vpred"))
+        self.assertFalse(compatible("sd15", "sdxl"))
+        self.assertIsNone(compatible("unknown", "sdxl"))
+
+
+class ParsingTests(TempDirTest):
+    def test_civitai_refs(self):
+        self.assertEqual(parse_ref("https://civitai.com/models/122359/detail-tweaker-xl?modelVersionId=135867"),
+                         {"model_id": 122359, "version_id": 135867})
+        self.assertEqual(parse_ref("https://civitai.com/api/download/models/135867"),
+                         {"model_id": None, "version_id": 135867})
+        self.assertEqual(parse_ref("urn:air:sdxl:lora:civitai:122359@135867"),
+                         {"model_id": 122359, "version_id": 135867})
+        self.assertEqual(parse_ref("122359"), {"model_id": 122359, "version_id": None})
+        with self.assertRaises(ValueError):
+            parse_ref("hello")
+        self.assertIn("/width=450/", small_image("https://image.civitai.com/abc/uuid/original=true/x.jpeg"))
+
+    def test_hf_urls(self):
+        f = parse_hf_url("https://huggingface.co/h94/IP-Adapter/blob/main/models/image_encoder/model.safetensors")
+        self.assertEqual((f.repo, f.revision, f.path), ("h94/IP-Adapter", "main", "models/image_encoder/model.safetensors"))
+        self.assertTrue(f.url.startswith("https://huggingface.co/h94/IP-Adapter/resolve/main/"))
+        self.assertIsNone(parse_hf_url("https://example.com/x"))
+
+    def test_png_metadata_and_sizes(self):
+        p = self.tmp / "a.png"
+        graph = {"1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+                 "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "a cat", "clip": ["1", 1]}},
+                 "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "bad", "clip": ["1", 1]}},
+                 "4": {"class_type": "KSampler", "inputs": {"seed": 5, "steps": 20, "cfg": 6, "sampler_name": "euler",
+                                                            "scheduler": "normal", "positive": ["2", 0],
+                                                            "negative": ["3", 0]}}}
+        make_png(p, 30, 20, text={"prompt": json.dumps(graph)})
+        info = read_generation_info(p)
+        self.assertEqual((info["positive"], info["negative"], info["seed"], info["model"]),
+                         ("a cat", "bad", 5, "m.safetensors"))
+        self.assertEqual(image_size(p), (30, 20))
+        a = parse_a1111("1girl, smile\nNegative prompt: lowres\nSteps: 28, Sampler: Euler a, CFG scale: 7, Seed: 9, "
+                        "Size: 832x1216, Model: wai")
+        self.assertEqual((a["steps"], a["cfg"], a["seed"], a["width"], a["model"]), (28, 7, 9, 832, "wai"))
+        self.assertEqual(summarize_comfy_graph({})["loras"], [])
+
+    def test_netstat(self):
+        out = ("  Proto  Local Address          Foreign Address        State           PID\n"
+               "  TCP    127.0.0.1:8188         0.0.0.0:0              LISTENING       4242\n"
+               "  TCP    127.0.0.1:81880        0.0.0.0:0              LISTENING       1\n")
+        self.assertEqual(parse_netstat_pid(out, 8188), 4242)
+        self.assertIsNone(parse_netstat_pid(out, 9999))
+
+
+class KritaTests(unittest.TestCase):
+    def test_ini_editing_preserves_other_lines(self):
+        text = "[General]\nfoo=1\n\n[python]\nenable_other=true\n\n[Theme]\nx=y\n"
+        out = set_ini_value(text, "python", "enable_ai_diffusion", "true")
+        self.assertEqual(read_ini_value(out, "python", "enable_ai_diffusion"), "true")
+        self.assertEqual(read_ini_value(out, "python", "enable_other"), "true")
+        self.assertEqual(read_ini_value(out, "Theme", "x"), "y")
+        out2 = set_ini_value(out, "python", "enable_ai_diffusion", "false")
+        self.assertEqual(out2.count("enable_ai_diffusion"), 1)
+        fresh = set_ini_value("[General]\r\na=1\r\n", "python", "enable_ai_diffusion", "true")
+        self.assertIn("\r\n[python]\r\nenable_ai_diffusion=true", fresh)
+
+    def test_plugin_matching_rule(self):
+        files = ["clip-vision_vit-h.safetensors", "SD1.5\\model.safetensors", "qwen_3_4b.safetensors"]
+        self.assertEqual(find_model(files, ["sd1.5/model.safetensors"]), "SD1.5\\model.safetensors")
+        self.assertEqual(find_model(files, ["qwen_3", "qwen3"]), "qwen_3_4b.safetensors")
+        self.assertIsNone(find_model(files, ["ip-adapter_sdxl_vit-h"]))
+
+
+class InfraTests(TempDirTest):
+    def test_settings_coercion(self):
+        s, errors = coerce_settings({"port": "9000", "comfy_autostart": "false", "preview_method": "x",
+                                     "port_bogus": 1, "max_parallel_downloads": 99})
+        self.assertEqual(s.port, 9000)
+        self.assertFalse(s.comfy_autostart)
+        self.assertEqual(len(errors), 2)
+
+    def test_router_and_security(self):
+        r = Router()
+        r.add("GET", "/api/a/{x}", lambda req: req)
+        r.add("GET", "/api/f/{rest:path}", lambda req: req)
+        h, params, _ = r.resolve("GET", "/api/a/42")
+        self.assertEqual(params, {"x": "42"})
+        _, params, _ = r.resolve("GET", "/api/f/a/b/c.png")
+        self.assertEqual(params["rest"], "a/b/c.png")
+        with self.assertRaises(ApiError) as e:
+            r.resolve("POST", "/api/a/1")
+        self.assertEqual(e.exception.status, 405)
+        sec = SecurityPolicy(8190)
+        self.assertIsNone(sec.check("GET", {"Host": "127.0.0.1:8190"}))
+        self.assertIsNotNone(sec.check("POST", {"Host": "127.0.0.1:8190"}))
+        self.assertIsNone(sec.check("POST", {"Host": "localhost:8190", "X-Atelier": "1",
+                                             "Origin": "http://localhost:8190"}))
+        self.assertIsNotNone(sec.check("GET", {"Host": "attacker.com:8190"}))
+
+    def test_safe_join_and_filenames(self):
+        with self.assertRaises(ValueError):
+            safe_join(self.tmp, "../x")
+        self.assertEqual(sanitize_filename('a<b>:c?.safetensors'), "a_b__c_.safetensors")
+        self.assertEqual(sanitize_filename("CON.txt"), "_CON.txt")
+
+    def test_secret_store_never_plaintext(self):
+        store = SecretStore(self.tmp / "s.json", use_dpapi=False)
+        store.set("civitai", "abcdef1234567890")
+        self.assertEqual(store.get("civitai"), "abcdef1234567890")
+        self.assertNotIn("abcdef1234567890", (self.tmp / "s.json").read_text())
+        self.assertEqual(store.masked("civitai"), "abcd…7890")
+        store.set("civitai", "")
+        self.assertIsNone(store.get("civitai"))
+
+    def test_tag_search_and_blocklist(self):
+        csv_path = self.tmp / "tags.csv"
+        csv_path.write_text("tag,type,count,aliases\n1girl,0,100,1girls\nlong_hair,0,90,\nloli,0,80,\n"
+                            "long_sleeves,0,70,\nkill_la_kill_(series),3,60,klk\n")
+        idx = TagIndex(lambda: [csv_path])
+        names = [t["tag"] for t in idx.search("lo")]
+        self.assertEqual(names, ["long_hair", "long_sleeves"])
+        self.assertEqual(idx.search("klk")[0]["insert"], "kill la kill \\(series\\)")
+        self.assertEqual(idx.search("l"), [])
+
+
+class WebSocketTests(unittest.TestCase):
+    def test_fragmented_messages_ping_and_close(self):
+        import base64
+        import hashlib
+
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        received_pong = threading.Event()
+
+        def serve():
+            conn, _ = srv.accept()
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += conn.recv(1024)
+            key = [l.split(b": ")[1] for l in data.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
+            accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+            conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                         b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n"
+                         + bytes([0x01, 3]) + b"hel"       # text, not final
+                         + bytes([0x89, 1]) + b"!"         # ping in between
+                         + bytes([0x80, 2]) + b"lo")       # continuation, final
+            head = conn.recv(2)
+            if head and head[0] & 0x0F == 0xA:
+                received_pong.set()
+                rest = 4 + (head[1] & 0x7F)        # client frames are masked
+                while rest > 0:
+                    rest -= len(conn.recv(rest))
+            big = b"x" * 70000
+            conn.sendall(bytes([0x82, 127]) + struct.pack("!Q", len(big)) + big)
+            conn.sendall(bytes([0x88, 2]) + struct.pack("!H", 1000))
+            conn.settimeout(2)
+            try:
+                conn.recv(64)                      # the client's close reply
+            except OSError:
+                pass
+            conn.close()
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        ws = WebSocketClient("127.0.0.1", port, "/ws")
+        ws.connect()
+        op, msg = ws.recv()
+        self.assertEqual((op, msg), (1, b"hello"))
+        op, msg = ws.recv()
+        self.assertEqual((op, len(msg)), (2, 70000))
+        with self.assertRaises(WebSocketClosed):
+            ws.recv()
+        ws.close()
+        srv.close()
+        self.assertTrue(received_pong.wait(2))
+        self.assertEqual(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+def test_expand_prefix_dates():
+    import time as _t
+
+    from atelier.comfy.workflows import expand_prefix
+    ts = _t.mktime((2026, 12, 7, 9, 5, 3, 0, 0, -1))
+    assert expand_prefix("atelier/%date:yyyy-MM-dd%/atelier", ts) == "atelier/2026-12-07/atelier"
+    assert expand_prefix("x/%date:hhmmss%", ts) == "x/090503"
+    assert expand_prefix("plain/name", ts) == "plain/name"
+    assert "%" not in expand_prefix("a/%date:yyyy%/b") and ":" not in expand_prefix("a/b:c")
+
+
+def test_lora_strength_override_number_and_index():
+    from atelier.comfy.workflows import apply_overrides
+    raw = {"loras": [{"name": "a", "strength": 1}, {"name": "b", "strength": 1, "enabled": False}]}
+    out = apply_overrides(raw, {"lora_strength": 0.5})
+    assert [l["strength"] for l in out["loras"]] == [0.5, 1]
+    out = apply_overrides(raw, {"lora_strength": {"index": 1, "value": 0.3}})
+    assert out["loras"][1]["strength"] == 0.3 and raw["loras"][1]["strength"] == 1
+
+
+def test_prompt_lora_tags_become_loras():
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from atelier.api.generate import _prompt_loras
+    entries = [SimpleNamespace(path=Path("C:/m/loras/Cabyss-Heavy.safetensors"), name="Cabyss-Heavy.safetensors", civitai=None),
+               SimpleNamespace(path=Path("C:/m/loras/MGE_V70_IL_-_Final_-_R4.safetensors"),
+                               name="MGE_V70_IL_-_Final_-_R4.safetensors",
+                               civitai={"model_name": "MGE Monster Girls", "version_name": "V7.0 - Illustrious"})]
+    app = SimpleNamespace(library=SimpleNamespace(entries=lambda kind: entries))
+    notes = []
+    prompt = "<lora:Cabyss - Heavy:0.8> cabstl, <lora:missing:.5>, 1girl, <lora:mge-monster-girls:0.5>"
+    out = _prompt_loras(app, {"positive": prompt, "loras": []}, notes)
+    assert out["positive"] == "cabstl, 1girl"
+    assert out["loras"] == [{"name": "Cabyss-Heavy.safetensors", "strength": 0.8, "enabled": True, "triggers": []},
+                            {"name": "MGE_V70_IL_-_Final_-_R4.safetensors", "strength": 0.5, "enabled": True, "triggers": []}]
+    assert len(notes) == 1 and "missing" in notes[0]
+
+
+def test_extra_model_paths_roundtrip(tmp_path):
+    from atelier import locate
+    comfy = tmp_path / "ComfyUI"
+    comfy.mkdir()
+    web = (tmp_path / "webui").as_posix()
+    (comfy / "extra_model_paths.yaml").write_text(
+        f"a111:\n    base_path: {web}/\n    checkpoints: models/Stable-diffusion\n"
+        "    loras: |\n         models/Lora\n         models/LyCORIS\n    unet: models/unet\n", "utf-8")
+    dirs = locate.extra_dirs(comfy)
+    assert [p.as_posix() for p in dirs["loras"]] == [f"{web}/models/Lora", f"{web}/models/LyCORIS"]
+    assert "diffusion_models" in dirs
+    lora_dir = tmp_path / "sm" / "Lora"
+    lora_dir.mkdir(parents=True)
+    vaes = [str(tmp_path / "v1"), str(tmp_path / "v2")]
+    locate.link_folders(comfy, "Stability Matrix", {"loras": [str(lora_dir)], "vae": vaes})
+    data = locate.read_extra_paths(comfy)
+    assert "a111" in data and "atelier_stability_matrix" in data
+    assert len(data["atelier_stability_matrix"]["vae"]) == 2
+    locate.link_folders(comfy, "Stability Matrix", {"loras": [str(lora_dir)]})   # replaces, not duplicates
+    assert list(locate.read_extra_paths(comfy)).count("atelier_stability_matrix") == 1
+    locate.unlink_section(comfy, "atelier_stability_matrix")
+    assert "atelier_stability_matrix" not in locate.read_extra_paths(comfy)
+
+
+def test_find_installs_and_model_folders(tmp_path, monkeypatch):
+    from atelier import locate
+    comfy = tmp_path / "AI" / "ComfyUI"
+    (comfy / "comfy").mkdir(parents=True)
+    (comfy / "main.py").write_text("")
+    (comfy / "folder_paths.py").write_text("")
+    (comfy / "comfyui_version.py").write_text('__version__ = "0.47.0"\n')
+    webui = tmp_path / "stable-diffusion-webui-forge"
+    (webui / "models" / "Stable-diffusion").mkdir(parents=True)
+    (webui / "models" / "Lora").mkdir(parents=True)
+    (webui / "webui.py").write_text("")
+    (webui / "models" / "Stable-diffusion" / "a.safetensors").write_bytes(b"0" * 100)
+    (webui / "models" / "Lora" / "b.safetensors").write_bytes(b"0" * 10)
+    monkeypatch.setattr(locate, "_roots", lambda: [tmp_path])
+    installs = locate.find_comfyui(time_limit=5)
+    assert installs[0]["path"] == str(comfy.resolve()) and installs[0]["version"] == "0.47.0"
+    folders = locate.find_model_folders(exclude=comfy, time_limit=5)
+    assert folders[0]["kind"] == "a1111" and folders[0]["model_count"] == 2
+    assert set(folders[0]["folders"]) == {"checkpoints", "loras"}
+
+
+def test_comfy_from_any_pasted_path(tmp_path):
+    from atelier import locate
+    root = tmp_path / "ComfyUI_windows_portable"
+    comfy = root / "ComfyUI"
+    (comfy / "comfy").mkdir(parents=True)
+    (comfy / "main.py").write_text("")
+    (comfy / "folder_paths.py").write_text("")
+    (comfy / "models" / "checkpoints").mkdir(parents=True)
+    model = comfy / "models" / "checkpoints" / "m.safetensors"
+    model.write_bytes(b"0")
+    (root / "run_nvidia_gpu.bat").write_text("")
+    for p in (comfy, comfy / "main.py", root, root / "run_nvidia_gpu.bat", model):
+        assert locate.comfy_from_path(p) == comfy.resolve(), p
+    assert locate.comfy_from_path(tmp_path / "nope") is None
+
+
+class UpdaterUnitTest(unittest.TestCase):
+    def test_versions(self):
+        from atelier.updater import is_newer, parse_version
+        self.assertEqual(parse_version("v1.10.2"), (1, 10, 2))
+        self.assertTrue(is_newer("1.10.0", "1.9.9"))
+        self.assertTrue(is_newer("v1.2", "1.1.9"))
+        self.assertFalse(is_newer("1.2.0", "1.2"))
+        self.assertFalse(is_newer("", "1.0.0"))
+
+    def test_apply_keeps_data_and_rejects_traversal(self):
+        import io
+        import tempfile
+        import zipfile
+        from types import SimpleNamespace
+
+        from atelier.updater import UpdateError, Updater
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            (root / "data" / "settings.json").write_text("mine")
+            (root / "run_atelier.py").write_text("old")
+            app = SimpleNamespace(paths=SimpleNamespace(root=root, data=root / "data"))
+            up = Updater(app)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("Atelier/run_atelier.py", "new")
+                zf.writestr("Atelier/atelier/x.py", "x")
+                zf.writestr("Atelier/data/settings.json", "theirs")
+            arc = root / "u.zip"
+            arc.write_bytes(buf.getvalue())
+            backup = up._apply(arc, "9.9.9")
+            self.assertEqual((root / "run_atelier.py").read_text(), "new")
+            self.assertEqual((root / "data" / "settings.json").read_text(), "mine")
+            self.assertEqual((backup / "run_atelier.py").read_text(), "old")
+            bad = io.BytesIO()
+            with zipfile.ZipFile(bad, "w") as zf:
+                zf.writestr("run_atelier.py", "x")
+                zf.writestr("../evil.txt", "x")
+            arc.write_bytes(bad.getvalue())
+            with self.assertRaises(UpdateError):
+                up._apply(arc, "9.9.9")
