@@ -84,7 +84,7 @@ Every image Atelier makes carries its full settings inside the PNG. *Reuse setti
 
 ## Text to video and Image to video
 
-These pages make short clips with **Wan 2.2**, using ComfyUI's built-in video nodes.
+The **Video** page (with *Text to video* and *Image to video* tabs) makes short clips with **Wan 2.2**, using ComfyUI's built-in video nodes.
 
 - Choose **Wan 2.2 5B** (one model for both pages, about 17 GB) or **Wan 2.2 14B** (best quality, separate text and image models). The first time, **Download** fetches the exact files from Comfy-Org's official repacks.
 - With the 14B, **Fast mode** uses 4-step LoRAs, so a 5-second clip takes about a minute on a fast GPU.

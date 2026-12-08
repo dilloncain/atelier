@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3 — 2026-12-08
+
+### Changed
+- **The top bar fits smaller windows.** Text to video and Image to video are now one **Video** page with two tabs, and menu labels never wrap. On narrow windows the bar tightens up: the Atelier name and the ComfyUI status text hide, and the status dot stays.
+
 ## 1.3.2 — 2026-12-08
 
 ### Fixed
