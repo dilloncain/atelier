@@ -3,7 +3,7 @@ import { h, icon, iconBtn, btn, clear, debounce, fmtBytes, fmtAgo, stem, append 
 import { api, qs } from "../api.js";
 import { on } from "../store.js";
 import { toast, errorToast, menu, promptDialog, confirmDialog } from "../ui.js";
-import { thumbUrl, fileUrl, reuseSettings, useAsSource, openInKrita, setFavorite, deleteImages, reveal, copyText, describeFromGallery } from "../shared.js";
+import { thumbUrl, fileUrl, reuseSettings, useAsSource, openInKrita, setFavorite, deleteImages, reveal, copyText, describeFromGallery, videoFromGallery } from "../shared.js";
 
 const PAGE = 80;
 
@@ -133,6 +133,7 @@ class GalleryView {
       { label: "Upscale", icon: "maximize-2", run: () => useAsSource(it.id, "upscale") },
       { label: "Open in Krita", icon: "brush", run: () => openInKrita(it.id) },
       { label: "Image to prompt", icon: "scan-search", run: () => describeFromGallery(it.id, it) },
+      { label: "Image to video", icon: "clapperboard", run: () => videoFromGallery(it.id, it) },
       { label: "Show in folder", icon: "folder-open", run: () => reveal(it.id) },
       "-",
       { label: "Delete", icon: "trash-2", run: async () => { await deleteImages([it.id]); } },
@@ -222,6 +223,7 @@ class GalleryView {
         btn("Upscale", () => { close(); useAsSource(it.id, "upscale"); }, { cls: "small", ico: "maximize-2" }),
         btn("Krita", () => openInKrita(it.id), { cls: "small", ico: "brush" }),
         btn("Image to prompt", () => { close(); describeFromGallery(it.id, d); }, { cls: "small", ico: "scan-search" }),
+        btn("Image to video", () => { close(); videoFromGallery(it.id, d); }, { cls: "small", ico: "clapperboard" }),
         iconBtn("download", "Download", () => { const a = h("a", { href: fileUrl(it.id) + "&download=1", download: d.name }); append(document.body, a); a.click(); a.remove(); }),
         iconBtn("folder-open", "Show in folder", () => reveal(it.id)),
         iconBtn("trash-2", "Delete", async () => { const r = await deleteImages([it.id]); if (r) { const i = this.lbIndex; this.items.splice(i, 1); this.renderGrid(); this.items.length ? this.openLightbox(Math.min(i, this.items.length - 1)) : close(); } })),

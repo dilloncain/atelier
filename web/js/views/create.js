@@ -5,7 +5,7 @@ import { store, on } from "../store.js";
 import { toast, errorToast, picker, menu, popover, closePopover, dialog, promptDialog, confirmDialog } from "../ui.js";
 import { PromptEditor, entries, invalidatePromptCaches } from "../prompt.js";
 import { modelOptions, thumbUrl, fileUrl, modelPreviewUrl, reuseSettings, useAsSource, openInKrita, setFavorite,
-         reveal, copyText, invalidateOptions, describeFromGallery, embeddingToken, looksNegative } from "../shared.js";
+         reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, embeddingToken, looksNegative } from "../shared.js";
 
 const DEFAULTS = {
   mode: "txt2img", model: "", model_kind: "checkpoint", arch: "", clip: "", clip_type: "lumina2", vae: "", shift: 3,
@@ -129,7 +129,7 @@ class CreateView {
       s.mode !== "upscale" || s.upscale.refine ? this.modelBlock() : null,
       s.mode !== "txt2img" ? this.sourceBlock() : null,
       s.mode !== "upscale" || s.upscale.refine ? this.promptBlock() : null,
-      s.mode === "txt2img" ? this.sizeBlock() : null,
+      s.mode !== "upscale" ? this.sizeBlock() : null,
       s.mode === "upscale" ? this.upscaleBlock() : null,
       s.mode !== "upscale" || s.upscale.refine ? this.samplingBlock() : null,
       s.mode === "txt2img" ? this.hiresBlock() : null,
@@ -637,10 +637,16 @@ class CreateView {
         onclick: () => { s.width = w; s.height = hh; this.save(); this.renderControls(); } },
         h("i", { style: { width: `${Math.round(w * sc)}px`, height: `${Math.round(hh * sc)}px` } }), ratio(w, hh));
     }));
+    const i2i = s.mode === "img2img" && s.source_w;
+    const off = i2i && Math.abs(Math.log((s.width / s.height) / (s.source_w / s.source_h))) > 0.03;
     return h("div", { class: "block" },
       h("div", { class: "block-head" }, h("h2", {}, "Size"), h("div", { class: "tools" },
+        i2i ? iconBtn("crop", "Match the source image's shape", () => { this.fitSizeToSource(s.source_w, s.source_h); this.save(); this.renderControls(); }) : null,
         iconBtn("arrow-left-right", "Swap width and height", () => { [s.width, s.height] = [s.height, s.width]; this.save(); this.renderControls(); }))),
       presets,
+      i2i ? h("p", { class: "model-hint" }, icon("info"), off
+        ? `The ${s.source_w} × ${s.source_h} source is cropped from the centre to fit this shape. Use the crop button to match it instead.`
+        : `The ${s.source_w} × ${s.source_h} source is resized to this size.`) : null,
       h("div", { class: "grid3" },
         this.numberField("Width", s.width, { min: 256, max: 4096, step: s.arch === "zimage" ? 16 : 8 }, (v) => this.set("width", v)),
         this.numberField("Height", s.height, { min: 256, max: 4096, step: s.arch === "zimage" ? 16 : 8 }, (v) => this.set("height", v)),
@@ -654,7 +660,10 @@ class CreateView {
       h("div", { class: "block-head" }, h("h2", {}, "Upscale")),
       h("div", { class: "grid2" },
         this.selectField("Upscale model", u.upscaler, ups, (v) => this.set("upscale.upscaler", v), ups.length ? "" : "No upscale models yet — get one in the Library (e.g. 4x-UltraSharp)."),
-        this.numberField("Scale", u.scale, { min: 1, max: 8, step: 0.25 }, (v) => this.set("upscale.scale", v))),
+        this.numberField("Scale", u.scale, { min: 1, max: 8, step: 0.25 }, (v) => this.set("upscale.scale", v, { rerender: true }))),
+      h("div", { class: "sizes", style: { marginTop: "10px" } }, [1.5, 2, 3, 4].map((k) => h("button", { type: "button", class: "size-btn",
+        "aria-pressed": String(u.scale === k), title: this.s.source_w ? `${Math.round(this.s.source_w * k)} × ${Math.round(this.s.source_h * k)}` : `${k}×`,
+        onclick: () => this.set("upscale.scale", k, { rerender: true }) }, `${k}×`))),
       h("label", { class: "switch", style: { marginTop: "12px" } }, h("input", { type: "checkbox", checked: u.refine, onchange: (e) => this.set("upscale.refine", e.target.checked, { rerender: true }) }),
         "Refine with a model afterwards (adds detail)"),
       u.refine ? h("div", { class: "grid2", style: { marginTop: "10px" } },
@@ -904,6 +913,7 @@ class CreateView {
   }
 
   onJob(j) {
+    if (j.summary?.video) return;
     if (!this.myJobs.has(j.id)) { if (j.state === "running" || j.state === "queued") this.myJobs.add(j.id); else return; }
     if (j.state === "running" && this.activeJob !== j.id) {
       const cur = store.jobs.get(this.activeJob);
@@ -1086,6 +1096,7 @@ class CreateView {
       btn("Upscale", () => useAsSource(id, "upscale"), { cls: "small ghost", ico: "maximize-2" }),
       btn("Krita", () => openInKrita(id), { cls: "small ghost", ico: "brush" }),
       btn("Image to prompt", () => describeFromGallery(id, d), { cls: "small ghost", ico: "scan-search" }),
+      btn("Image to video", () => videoFromGallery(id, d), { cls: "small ghost", ico: "clapperboard" }),
       iconBtn("download", "Download", () => { const a = h("a", { href: fileUrl(id) + "&download=1", download: d.name }); append(document.body, a); a.click(); a.remove(); }),
       iconBtn("folder-open", "Show in folder", () => reveal(id)),
       iconBtn("lock", "Lock this seed", () => { const seed = d.info?.seed; if (seed !== undefined) { this.set("seed", seed); this.renderControls(); toast(`Seed ${seed} locked`, "success"); } }));

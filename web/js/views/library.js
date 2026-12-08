@@ -116,7 +116,7 @@ class LibraryView {
         h("div", { class: "m-meta" },
           h("span", { class: `badge ${m.arch === "unknown" ? "" : "info"}` }, m.arch_label),
           h("span", { class: "badge num" }, fmtBytes(m.size)),
-          c ? h("a", { class: "badge gilt", href: c.url, target: "_blank", rel: "noopener" }, icon("external-link"), "Civitai") : null,
+          c ? h("a", { class: "badge gilt", href: c.url, target: "_blank", rel: "noopener" }, icon("external-link"), c.source_label || "Civitai") : null,
           !c && m.sha256 ? h("span", { class: "badge", title: m.sha256 }, "Hashed") : null,
           hashing ? h("span", { class: "badge warn" }, "Hashing…") : null,
           (m.triggers || []).slice(0, 5).map((t) => h("span", { class: "badge", title: "Trigger word" }, t)))),
@@ -124,13 +124,13 @@ class LibraryView {
         m.kind === "embeddings" ? btn(looksNegative(m) ? "Add to negative" : "Add to prompt",
           () => openInCreate(looksNegative(m) ? { appendNegative: embeddingToken(m) } : { appendPrompt: embeddingToken(m) }),
           { cls: "small", ico: looksNegative(m) ? "circle-minus" : "tag", title: `Adds ${embeddingToken(m)} in Create` }) : null,
-        c ? null : btn("Identify", (e) => this.identify(m, e.currentTarget), { cls: "small", ico: "scan-search", title: "Hash the file and look it up on Civitai" }),
+        c ? null : btn("Identify", (e) => this.identify(m, e.currentTarget), { cls: "small", ico: "scan-search", title: "Hash the file and look it up on Civitai and CivArchive (Tensor.Art, Hugging Face, deleted Civitai models)" }),
         iconBtn("ellipsis", "More", (e) => menu(e.currentTarget, [
-          { label: c ? "Refresh Civitai details" : "Identify on Civitai", icon: "scan-search", run: () => this.identify(m) },
+          { label: c ? "Refresh details" : "Identify online", icon: "scan-search", run: () => this.identify(m) },
           m.kind === "embeddings" ? { label: "Add to prompt", icon: "tag", run: () => openInCreate({ appendPrompt: embeddingToken(m) }) } : null,
           m.kind === "embeddings" ? { label: "Add to negative prompt", icon: "circle-minus", run: () => openInCreate({ appendNegative: embeddingToken(m) }) } : null,
           { label: "Rename", icon: "pencil", run: () => this.rename(m) },
-          c ? { label: "Open on Civitai", icon: "external-link", run: () => window.open(c.url, "_blank") } : null,
+          c ? { label: `Open on ${c.source_label || "Civitai"}`, icon: "external-link", run: () => window.open(c.url, "_blank") } : null,
           m.sha256 ? { label: "Copy SHA-256", icon: "copy", run: () => navigator.clipboard.writeText(m.sha256).then(() => toast("Copied", "success")) } : null,
           "-",
           { label: "Move to Recycle Bin", icon: "trash-2", run: () => this.remove(m) },
@@ -147,7 +147,7 @@ class LibraryView {
     if (button) { button.disabled = true; button.lastChild.textContent = "Checking…"; }
     try {
       const r = await api.post("/api/models/identify", { kind: m.kind, name: m.name });
-      if (r.found) toast(`Identified: ${r.model?.civitai?.model_name || m.file}`, "success");
+      if (r.found) toast(`Identified: ${r.model?.civitai?.model_name || m.file}${r.model?.civitai?.source_label && r.model.civitai.source_label !== "Civitai" ? ` (via ${r.model.civitai.source_label})` : ""}`, "success");
       else toast(r.message, "info");
       await this.load();
     } catch (e) { errorToast(e); if (button) { button.disabled = false; button.lastChild.textContent = "Identify"; } }
