@@ -78,6 +78,7 @@ class App:
         self.video = VideoStudio(self)
         self.krita = KritaService(self)
         self.stop_comfy_on_exit = False
+        self.prompt_inbox: dict | None = None    # a prompt sent by another program while no window was open
         self.closewatch = CloseWatcher(self)
         self.idleunload = IdleUnloader(self)
         self.doctor = Doctor(self)
