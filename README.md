@@ -53,6 +53,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 
 ## Create
 
+- **Profile** (top of the panel): save the way you like to work (model, LoRAs, sampler, size, hi-res fix and the rest) under a name, and switch between profiles in one click. Leave the prompt out, and switching keeps whatever you've written; tick *Include the prompt* to keep it with the profile. A dot shows when you've changed something since saving, and the save icon updates the profile. *Export* writes your profiles to a file a friend can *Import*. Video has its own profiles.
 - **Model**: pick a checkpoint or a Z-Image model. Atelier then applies the right sampler, scheduler, steps, CFG and size for it. Press *Undo* in the toast to keep your old values. The bookmark icon saves your current settings as that model's defaults.
 - **LoRAs**: matching LoRAs are listed first. One made for a different kind of model (say an SD 1.5 LoRA on an Illustrious checkpoint) gets an amber edge, a short note and a **Turn off** button. If Atelier knows a LoRA's trigger words, they appear as chips: click a chip to add or remove that word.
 - **Prompt**:
@@ -69,7 +70,6 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
     - **Snippets**: type `@name`
     - **Wildcards**: `__name__` picks a random line from a text file
     - **History**: every generation is kept, and you can star entries
-    - **Recipes**: a whole setup saved under a name
     - **Embeddings**: your textual inversions, one click to add
     - **Preview**: the exact prompt that will be sent
     - **Sort tags** and **Improve** (below)
@@ -93,8 +93,11 @@ The **Video** page (with *Text to video* and *Image to video* tabs) makes short 
 
 - Choose **Wan 2.2 5B** (one model for both pages, about 17 GB) or **Wan 2.2 14B** (best quality, separate text and image models). The first time, **Download** fetches the exact files from Comfy-Org's official repacks.
 - With the 14B, **Fast mode** uses 4-step LoRAs, so a 5-second clip takes about a minute on a fast GPU.
-- **Wan 2.2 14B Anime** (*Image to video*, about 66 GB) is [AnimeGen I2V](https://huggingface.co/aidealab/AnimeGen-I2V) by AIdeaLab (Apache-2.0), the 14B retrained for anime motion and line art. It's loaded in fp8 to fit in VRAM.
-- **LoRAs**: add any Wan 2.2 LoRA from the Library for a style, character or kind of motion. 14B LoRAs usually come as a *High noise* and a *Low noise* file; Atelier puts each on the right part of the model, and adding one adds its partner. For anime with the regular models, try the [Anime Style I2V](https://civitai.com/models/2222779) or [T2V](https://civitai.com/models/2200950) LoRAs.
+- **Wan 2.2 14B Anime** is AIdeaLab's [AnimeGen T2V](https://huggingface.co/aidealab/AnimeGen-T2V) and [AnimeGen I2V](https://huggingface.co/aidealab/AnimeGen-I2V) (Apache-2.0), the 14B retrained for anime motion and line art, on both tabs (about 66 GB each). It's loaded in fp8 to fit in VRAM, and Atelier adds "Japanese anime style" to the prompt for you.
+- **LoRAs**: add any Wan 2.2 LoRA from the Library for a style, character or kind of motion. 14B LoRAs usually come as a *High noise* and a *Low noise* file; Atelier puts each on the right part of the model, and adding one adds its partner. **Find** opens the Library's Civitai search already filtered to LoRAs for the model and tab you're on.
+- **Camera** chips add moves Wan follows well (push in, pan, orbit, tracking, handheld…) to the prompt; click again to take one out.
+- **Continue** makes the next clip: it opens Image to video with the last frame of the clip as the starting picture and the same settings, so you can chain clips into a longer scene. The picture button saves the frame on screen (or the last one) as a PNG, or sends it to Image to image or Image to video.
+- **Profiles** work here too, separately from Create's.
 - **Manage video models** shows which video files are on your PC and lets you delete them.
 - Describe the subject, the motion and the camera in full sentences, or write a short idea and press **Improve**. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
 - Clips are saved in `<ComfyUI>\output\atelier\video\<date>\`.
@@ -156,6 +159,8 @@ Close Krita before applying fixes: Krita rewrites its settings when it exits.
   - **Updates**: how Atelier handles new versions (see below).
   - ComfyUI options: auto-start, auto-restart after crashes, and re-applying Atelier's fix for ComfyUI issue #14365 after updates.
   - Live preview quality, output folder, tag suggestions and download behaviour.
+  - **Free VRAM when idle** (15 minutes by default): once nothing has run for that long, Krita included, Atelier unloads ComfyUI's models so games and other apps get the graphics memory back. ComfyUI keeps running, and the next job takes a few seconds longer to start. The status pill's **Free VRAM** does it right away.
+  - **Tell me when it's done**: a Windows notification and a short chime when the queue finishes while Atelier isn't the window in front.
 
 ## Updates
 
@@ -173,7 +178,7 @@ Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is 
 
 | What | Where |
 | --- | --- |
-| Atelier settings, history, styles, snippets, recipes, favourites, boards | `data\` inside the Atelier folder |
+| Atelier settings, history, styles, snippets, profiles, favourites, boards | `data\` inside the Atelier folder |
 | Wildcards (one option per line) | `data\wildcards\*.txt` |
 | Atelier and ComfyUI logs | `logs\` |
 | Generated images | `<ComfyUI>\output\atelier\<date>\` |

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0 — 2026-12-08
+
+### New
+- **Profiles** on Create and Video: a button at the top of the panel switches the model, LoRAs, sampler, size and every other setting at once. Leave the prompt out and switching keeps what you've written, or tick *Include the prompt*. An amber dot shows unsaved changes, the save icon updates the profile, and *Export* / *Import* share profiles with a friend. They replace Recipes; your recipes are now Create profiles.
+- **Anime text to video**: Wan 2.2 14B Anime now covers both tabs, adding AIdeaLab's AnimeGen T2V (Apache-2.0) next to AnimeGen I2V.
+- **Find Wan LoRAs**: the Video page's **Find** button opens the Library's Civitai search filtered to LoRAs for the model and tab you're on. The Civitai search has Wan 2.2 filters too.
+- **Free VRAM when idle** (Settings, 15 minutes by default): once nothing has run for that long, Krita included, Atelier unloads ComfyUI's models so the graphics card's memory is free for other apps. ComfyUI keeps running. Thanks to Sildar for raising it.
+- **Continue a clip**: makes the next clip from the last frame of the current one, with the same settings, for longer scenes. A frame button saves the frame on screen or the last frame as PNG, or sends it to Image to image or Image to video.
+- **Camera chips** on the Video page add moves Wan follows well (push in, pull back, pan, tilt, orbit, tracking, handheld, crane) to the prompt.
+- **Tell me when it's done** (Settings): a Windows notification and a short chime when the queue finishes while Atelier isn't the window in front.
+
+### Changed
+- New installs start with no profiles, instead of a few example recipes.
+
 ## 1.4.0 — 2026-12-08
 
 ### New
