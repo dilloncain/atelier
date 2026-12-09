@@ -3,6 +3,7 @@ import { $, $$, h, icon, fmtBytes, clear } from "./dom.js";
 import { api } from "./api.js";
 import { store, on, connect } from "./store.js";
 import { toast, popover, closePopover, confirmDialog, errorToast } from "./ui.js";
+import { startNotifier } from "./notify.js";
 
 const VIEWS = {
   create: () => import("./views/create.js"),
@@ -130,6 +131,7 @@ function boot() {
   for (const k of ["snapshot", "comfy", "supervisor", "queue", "stats", "connected", "disconnected"]) on(k, renderStatus);
   on("toast", (t) => toast(t.message, t.level || "info"));
   on("update", (u) => showUpdate(u));
+  startNotifier();
   api.get("/api/update").then(showUpdate).catch(() => {});
   let wasOnline = null;
   on("comfy", (c) => {
