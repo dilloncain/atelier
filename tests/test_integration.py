@@ -521,6 +521,8 @@ class VideoTest(unittest.TestCase):
         write_safetensors(m / "loras" / "anime_style_low_noise.safetensors", wan)
         write_safetensors(m / "loras" / "sdxl_thing.safetensors", {"lora_unet_input_blocks_0.lora_down.weight": ("F16", [4, 8])})
         self.env.post("/api/models/refresh", {})
+        _, opts = self.env.get("/api/models/options")
+        self.assertFalse([x for x in opts["models"] if "animegen" in x["name"] or "wan2" in x["name"]])  # not image models
         _, st = self.env.get("/api/video/status")
         self.assertFalse(st["models"]["wan22_14b_anime"]["modes"]["t2v"]["ready"])
         self.assertTrue(st["models"]["wan22_14b_anime"]["modes"]["i2v"]["ready"])

@@ -157,6 +157,14 @@ class InspectTests(TempDirTest):
                               "diffusion_model.layers.0.attention.qkv.lora_B.weight": ("BF16", [11520, 16])})
         self.assertEqual(inspect_file(p, "loras").arch, "zimage")
 
+    def test_wan_video_model_detected(self):
+        p = self.tmp / "animegen_i2v_A14B_low_noise_bf16.safetensors"
+        write_safetensors(p, {"patch_embedding.weight": ("BF16", [5120, 36, 1, 2, 2]),
+                              "blocks.0.cross_attn.k.weight": ("BF16", [5120, 5120]),
+                              "head.modulation": ("BF16", [1, 2, 5120])})
+        info = inspect_file(p, "diffusion_models")
+        self.assertEqual((info.role, info.arch), ("diffusion", "wan"))
+
     def test_lora_wan_and_qwen_image(self):
         p = self.tmp / "w.safetensors"
         write_safetensors(p, {"diffusion_model.blocks.0.cross_attn.k.lora_down.weight": ("BF16", [64, 5120]),
