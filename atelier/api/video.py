@@ -21,12 +21,24 @@ def register(r: Router, app: "App") -> None:
     def status(_req: Request):
         return app.video.status()
 
+    @r.get("/api/addons/gguf")
+    def gguf_status(_req: Request):
+        return app.addons.gguf_status()
+
+    @r.post("/api/addons/gguf/install")
+    def gguf_install(_req: Request):
+        from ..addons import AddonError
+        try:
+            return app.addons.install_gguf()
+        except AddonError as exc:
+            raise ApiError(400, str(exc)) from exc
+
     @r.post("/api/video/download")
     def download(req: Request):
         body = req.json_object()
         try:
             return {"jobs": app.video.download(str(body.get("model") or ""), str(body.get("mode") or ""),
-                                               bool(body.get("fast", True)))}
+                                               bool(body.get("fast", True)), str(body.get("extra") or ""))}
         except VideoError as exc:
             raise _err(exc) from exc
         except ValueError as exc:
