@@ -54,7 +54,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 ## Create
 
 - **Profile** (top of the panel): save the way you like to work (model, LoRAs, sampler, size, hi-res fix and the rest) under a name, and switch between profiles in one click. Leave the prompt out, and switching keeps whatever you've written; tick *Include the prompt* to keep it with the profile. A dot shows when you've changed something since saving, and the save icon updates the profile. *Export* writes your profiles to a file a friend can *Import*. Video has its own profiles.
-- **Model**: pick a checkpoint or a Z-Image model. Atelier then applies the right sampler, scheduler, steps, CFG and size for it. Press *Undo* in the toast to keep your old values. The bookmark icon saves your current settings as that model's defaults.
+- **Model**: pick a checkpoint or a Z-Image model (video models are only offered on the Video page). Atelier then applies the right sampler, scheduler, steps, CFG and size for it. Press *Undo* in the toast to keep your old values. The bookmark icon saves your current settings as that model's defaults.
 - **LoRAs**: matching LoRAs are listed first. One made for a different kind of model (say an SD 1.5 LoRA on an Illustrious checkpoint) gets an amber edge, a short note and a **Turn off** button. If Atelier knows a LoRA's trigger words, they appear as chips: click a chip to add or remove that word.
 - **Prompt**:
   - Type and get Danbooru tag suggestions.

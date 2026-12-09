@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.3 — 2026-12-08
+
+### Fixed
+- **Wan video models showed up in Create's model list** (they share ComfyUI's diffusion models folder), so you could pick one and get "unknown models aren't supported". Atelier now recognises Wan 2.x video models and only offers them on the Video page. If Create had one selected, it switches to an image model with a note.
+
 ## 1.5.2 — 2026-12-08
 
 ### New
