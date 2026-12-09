@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1 — 2026-12-08
+
+### Fixed
+- **The Video page could stretch far past the right edge of the window** while a clip was rendering, because the progress card showed the whole prompt on one line. The prompt is now cut off with "…" (hover to read it all), and every page layout in Atelier was changed so a long line can never push a column wider than the window.
+
+### Improved
+- **Pages fit the window better.** Library, Video, Gallery, Image to prompt and System grow on wide monitors instead of staying in a narrow column, and Settings and Krita stay at a comfortable reading width, centred. Create keeps the canvas beside the settings down to about 860 pixels wide (it used to stack below 1100), and its mode buttons no longer wrap on smaller windows. Each page was checked at 820, 1024, 1280, 1440, 1920 and 2560 pixels wide.
+
 ## 1.5.0 — 2026-12-08
 
 ### New
