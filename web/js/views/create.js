@@ -875,6 +875,13 @@ class CreateView {
       this.s.negative = base ? `${base}, ${patch.appendNegative}` : patch.appendNegative;
       toast("Added to the negative prompt", "success");
     }
+    if (patch.prompt) {                 // from another program: replace or add to the prompt, keep everything else
+      const join = (a, b) => { a = (a || "").trim().replace(/,\s*$/, ""); return a ? `${a}, ${b}` : b; };
+      const { positive, negative, append } = patch.prompt;
+      if (positive != null) this.s.positive = append ? join(this.s.positive, positive) : positive;
+      if (negative != null) this.s.negative = append ? join(this.s.negative, negative) : negative;
+      if (this.s.mode === "upscale") this.s.mode = "txt2img";
+    }
     if (patch.request) {
       const r = patch.request;
       const merged = deepMerge(structuredClone(patch.partial ? this.s : DEFAULTS), r);

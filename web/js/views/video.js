@@ -39,6 +39,7 @@ class VideoView {
   async init() {
     try { const s = await api.get("/api/ui-state"); if (s.video) Object.assign(this.o, s.video); } catch { /* first run */ }
     if (store.pendingVideoState) { Object.assign(this.o, store.pendingVideoState); store.pendingVideoState = null; this.save(); }
+    if (store.pendingVideoPrompt) { this.takePrompt(store.pendingVideoPrompt); store.pendingVideoPrompt = null; }
     this.left = h("section", { class: "panel panel-pad", style: { display: "grid", gap: "16px", alignContent: "start" } });
     this.right = h("section", { style: { display: "grid", gap: "16px", alignContent: "start", minWidth: 0 } });
     const t2v = this.mode === "t2v";
@@ -51,6 +52,7 @@ class VideoView {
             class: "seg-link", "aria-selected": String(this.mode === k), "aria-pressed": String(this.mode === k) }, l)))),
       h("div", { class: "describe-grid video-grid" }, this.left, this.right)));
     if (!t2v && store.pendingVideo) { this.image = store.pendingVideo; store.pendingVideo = null; }
+    this.offs.push(on("video:prompt", (p) => { store.pendingVideoPrompt = null; this.takePrompt(p); this.renderLeft(); }));
     this.offs.push(on("video:load", (img) => { this.image = img; store.pendingVideo = null; this.renderLeft(); }));
     this.offs.push(on("job", (j) => this.onJob(j)));
     this.offs.push(on("video_done", () => this.loadList()));
@@ -248,6 +250,13 @@ class VideoView {
       }
       this.save(); this.renderLeft();
     }, { placeholder: "Search LoRAs…", empty: "No Wan LoRAs yet. In the Library, use Paste a link with a Civitai link." });
+  }
+
+  takePrompt({ positive, negative, append }) {
+    const join = (a, b) => { a = (a || "").trim().replace(/[,.]\s*$/, ""); return a ? `${a}. ${b}` : b; };
+    if (positive != null) this.o.positive = append ? join(this.o.positive, positive) : positive;
+    if (negative != null) this.o.negative = append ? join(this.o.negative, negative) : negative;
+    this.save();
   }
 
   findLoras(words) {
