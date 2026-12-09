@@ -1,9 +1,10 @@
 // Boot: live connection, router, top bar.
 import { $, $$, h, icon, fmtBytes, clear } from "./dom.js";
 import { api } from "./api.js";
-import { store, on, connect } from "./store.js";
+import { store, on, emit, connect } from "./store.js";
 import { toast, popover, closePopover, confirmDialog, errorToast } from "./ui.js";
 import { startNotifier } from "./notify.js";
+import { openInCreate } from "./shared.js";
 
 const VIEWS = {
   create: () => import("./views/create.js"),
@@ -123,6 +124,19 @@ function showUpdate(u) {
   }
 }
 
+// ---------- prompts sent by other programs (POST /api/prompt/send) ----------
+function receivePrompt(item) {
+  const prompt = { positive: item.positive, negative: item.negative, append: item.append };
+  if (item.target === "create") openInCreate({ prompt });
+  else {
+    store.pendingVideoPrompt = prompt;
+    const want = `#/${item.target}`;
+    if (location.hash.startsWith(want)) emit("video:prompt", prompt); else location.hash = want;
+  }
+  try { window.focus(); } catch { /* not allowed */ }
+  toast(`Prompt received${item.from ? ` from ${item.from}` : ""}. Check it, then generate.`, "success");
+}
+
 // ---------- boot ----------
 function boot() {
   $("#settings-link").append(icon("settings"));
@@ -132,6 +146,8 @@ function boot() {
   on("toast", (t) => toast(t.message, t.level || "info"));
   on("update", (u) => showUpdate(u));
   startNotifier();
+  on("prompt_inbox", receivePrompt);
+  api.get("/api/prompt/inbox").then((r) => r.item && receivePrompt(r.item)).catch(() => {});
   api.get("/api/update").then(showUpdate).catch(() => {});
   let wasOnline = null;
   on("comfy", (c) => {
