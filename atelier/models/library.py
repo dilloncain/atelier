@@ -276,8 +276,14 @@ class ModelLibrary:
                 "size": e.size,
             }
 
+        from ..video import FILES as VIDEO_FILES
+        video_names = {f.name.lower() for f in VIDEO_FILES.values() if f.kind == "diffusion_models"}
+
+        def for_images(e: ModelEntry) -> bool:   # Wan video models live in the same folder but only work on the Video page
+            return not ((e.info and e.info.arch == "wan") or e.path.name.lower() in video_names)
+
         models = [pack(e) | {"kind": "checkpoint"} for e in data.get("checkpoints", [])]
-        models += [pack(e) | {"kind": "diffusion"} for e in data.get("diffusion_models", [])]
+        models += [pack(e) | {"kind": "diffusion"} for e in data.get("diffusion_models", []) if for_images(e)]
         return {
             "models": models,
             "loras": [pack(e) for e in data.get("loras", [])],

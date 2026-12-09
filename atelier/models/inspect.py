@@ -19,7 +19,7 @@ MAX_HEADER = 100 * 1024 * 1024
 PICKLE_EXTS = {".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl"}
 
 # Bump when detection changes, so cached results are inspected again.
-INSPECT_VERSION = 2
+INSPECT_VERSION = 3
 
 ARCH_LABELS = {
     "sdxl": "SDXL",
@@ -215,6 +215,9 @@ def _analyse(info: ModelInfo, tensors: dict[str, Any], meta: dict[str, str], kin
         return
     if any(k.startswith(prefix + "transformer_blocks.0.img_mod") for k in keys):
         info.arch = "qwen_image"
+        return
+    if (prefix + "patch_embedding.weight") in keyset and (prefix + "blocks.0.cross_attn.k.weight") in keyset:
+        info.arch = "wan"                     # Wan 2.x video model: used by the Video page, not Create
         return
     if (prefix + "input_blocks.0.0.weight") in keyset:
         info.arch = "sdxl" if (prefix + "label_emb.0.0.weight") in keyset else "sd15"
