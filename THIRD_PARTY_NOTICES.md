@@ -29,4 +29,7 @@ Atelier doesn't include any of these. It talks to them, or downloads them only w
 - **Qwen3.5 models** (Apache-2.0), Comfy-Org repacks downloaded from Hugging Face.
 - **Wan 2.2 and Wan 2.1 video models** (Apache-2.0) by Alibaba's Wan team, Comfy-Org repacks downloaded from Hugging Face, and the **LightX2V** 4-step LoRAs (Apache-2.0).
 - **AnimeGen T2V and AnimeGen I2V** (Apache-2.0, copyright 2026 AIdeaLab, Inc.), downloaded from Hugging Face (aidealab/AnimeGen-T2V, aidealab/AnimeGen-I2V) when you set up Wan 2.2 14B Anime.
+- **Wan 2.2 14B GGUF conversions** by QuantStack (Apache-2.0, as the original weights), downloaded from Hugging Face (QuantStack/Wan2.2-T2V-A14B-GGUF, QuantStack/Wan2.2-I2V-A14B-GGUF) when you set up Wan 2.2 14B (smaller).
+- **ComfyUI-GGUF** by city96 (Apache-2.0), downloaded from GitHub into ComfyUI's `custom_nodes` folder only when you press *Install GGUF support*, together with the `gguf` Python package (MIT). Atelier doesn't include its code.
+- **RIFE** frame interpolation model (MIT, hzwer/Practical-RIFE), the Comfy-Org repack downloaded from Hugging Face (Comfy-Org/frame_interpolation) when you turn on Smoother motion.
 - **Models from Civitai or Hugging Face.** Each model has its own license and usage terms, set by its creator. You're responsible for following them.

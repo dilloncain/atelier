@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0 — 2026-12-09
+
+### New
+- **Your own Wan models on the Video page.** The new *Your models* choice runs any Wan 2.2 model in your Library, such as a merge or fine-tune from Civitai. Pick the high-noise part and Atelier finds the low-noise partner; a 5B model is one file. Atelier reads each file to tell text-to-video, image-to-video and 5B models apart and only offers the right ones on each tab. You can also choose the text encoder and VAE. Wan models downloaded from Civitai are moved to `diffusion_models` by themselves. Thanks to Sildar for the idea.
+- **GGUF models** (compressed copies that need less graphics memory): one click installs city96's ComfyUI-GGUF add-on (Apache-2.0) and restarts ComfyUI. *Your models* then accepts `.gguf` files, and there's a new built-in **Wan 2.2 14B (smaller)**, QuantStack's 4-bit conversion at about 9.7 GB per part.
+- **Smoother motion**: 2×, 3× or 4× the frames with RIFE (ComfyUI's built-in frame interpolation), so 16 fps clips play at up to 64 fps.
+- **Last frame** for Image to video on the 14B models: the clip ends on a second picture you choose, for transitions and loops.
+- **More control**: sampler, scheduler, shift and the step where the 14B's two parts swap are in *Advanced*, and a LoRA used on both parts gets separate *High* and *Low* strengths.
+
+### Fixed
+- **The "doesn't match" badge counted LoRAs that were switched off.** A mismatched LoRA that's off is harmless, so it no longer counts, and its warning is shown greyed out. Thanks to Sildar.
+
 ## 1.5.3 — 2026-12-08
 
 ### Fixed
