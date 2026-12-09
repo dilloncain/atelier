@@ -19,6 +19,7 @@ const FIND_PRESETS = {
   "wan-t2v": { types: ["LORA"], base: ["Wan Video 2.2 T2V-A14B"] },
   "wan-i2v": { types: ["LORA"], base: ["Wan Video 2.2 I2V-A14B"] },
   "wan-5b": { types: ["LORA"], base: ["Wan Video 2.2 TI2V-5B"] },
+  "wan-models": { types: ["Checkpoint"], base: ["Wan Video 2.2 T2V-A14B", "Wan Video 2.2 I2V-A14B", "Wan Video 2.2 TI2V-5B"] },
 };
 
 export function mount(root, rest) {

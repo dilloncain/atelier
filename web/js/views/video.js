@@ -15,7 +15,8 @@ const CAMERA = [["Still", "static camera"], ["Push in", "the camera slowly pushe
   ["Orbit", "the camera orbits around the subject"], ["Tracking", "tracking shot following the subject"],
   ["Handheld", "handheld camera, slight shake"], ["Crane up", "crane shot rising upward"]];
 
-const DEFAULTS = { model: "wan22_5b", positive: "", negative: "", size: 0, seconds: 5, fast: true, seed: -1, steps: "", cfg: "", loras: [] };
+const DEFAULTS = { model: "wan22_5b", positive: "", negative: "", size: 0, seconds: 5, fast: true, seed: -1, steps: "", cfg: "", loras: [],
+  shift: "", split: "", sampler: "", scheduler: "", interp: 0, custom: {} };
 export const videoUrl = (id, download = false) => "/api/video/file?" + qs({ id, download: download ? 1 : "", r: 2 });
 
 class VideoView {
@@ -23,6 +24,7 @@ class VideoView {
     this.root = root; this.mode = mode; this.offs = [];
     this.o = { ...DEFAULTS };
     this.image = null;      // {ref, preview, width, height}
+    this.endImage = null;   // optional last frame (Image to video on the 14B models)
     this.profiles = new ProfileBar({ kind: "video", capture: () => structuredClone(this.o), apply: (settings) => {
       Object.assign(this.o, settings);
       if (!Array.isArray(this.o.loras)) this.o.loras = [];
@@ -40,7 +42,7 @@ class VideoView {
     try { const s = await api.get("/api/ui-state"); if (s.video) Object.assign(this.o, s.video); } catch { /* first run */ }
     if (store.pendingVideoState) { Object.assign(this.o, store.pendingVideoState); store.pendingVideoState = null; this.save(); }
     if (store.pendingVideoPrompt) { this.takePrompt(store.pendingVideoPrompt); store.pendingVideoPrompt = null; }
-    this.left = h("section", { class: "panel panel-pad", style: { display: "grid", gap: "16px", alignContent: "start" } });
+    this.left = h("section", { class: "panel panel-pad", style: { display: "grid", gap: "16px", alignContent: "start", gridTemplateColumns: "minmax(0, 1fr)", minWidth: 0 } });
     this.right = h("section", { style: { display: "grid", gap: "16px", alignContent: "start", minWidth: 0 } });
     const t2v = this.mode === "t2v";
     append(this.root, h("div", { class: "page wide" },
@@ -58,6 +60,8 @@ class VideoView {
     this.offs.push(on("video_done", () => this.loadList()));
     this.offs.push(on("download", (d) => { if (["done", "error"].includes(d.state)) this.loadStatus(); else this.renderSetupProgress(); }));
     this.offs.push(on("models_changed", () => this.loadStatus()));
+    this.offs.push(on("addons", () => this.loadStatus()));
+    this.offs.push(on("comfy", (c) => { if (c?.online && this.st && this.st.comfy_online !== true) this.loadStatus(); }));
     this.offs.push(on("comfy", () => this.updateButton()));
     this.paste = (e) => {
       if (this.mode !== "i2v") return;
@@ -82,6 +86,7 @@ class VideoView {
     try { this.st = await api.get("/api/video/status"); } catch (e) { return errorToast(e); }
     if (!this.st.models[this.o.model]?.modes[this.mode]) this.o.model = "wan22_5b";
     if (!Array.isArray(this.o.loras)) this.o.loras = [];
+    if (!this.o.custom || typeof this.o.custom !== "object") this.o.custom = {};
     this.renderLeft();
   }
 
@@ -93,6 +98,15 @@ class VideoView {
 
   get m() { return this.st.models[this.o.model]; }
   get ms() { return this.m.modes[this.mode]; }
+  // The chosen custom model's entry, and whether the job runs as a one-part 5B (smaller sizes, no fast mode, no end frame).
+  get highInfo() { return (this.st.custom?.models || []).find((x) => x.name === this.o.custom.high); }
+  get five() { return this.o.model === "wan22_5b" || (this.o.model === "custom" && this.highInfo?.variant === "ti2v"); }
+  get sizes() { return this.o.model === "custom" && this.five ? this.st.sizes_5b : this.m.sizes; }
+  get fps() { return this.five ? 24 : this.m.defaults.fps; }
+  get gguf() {
+    if (this.m.requires === "gguf") return true;
+    return this.o.model === "custom" && ["high", "low", "te"].some((k) => (this.o.custom[k] || "").toLowerCase().endsWith(".gguf"));
+  }
 
   // ------------------------------------------------------------------ left
   renderLeft() {
@@ -101,14 +115,16 @@ class VideoView {
     clear(this.left);
     append(this.left, this.profiles.el);
     const modelSeg = h("div", { style: { display: "grid", gap: "6px" } },
-      h("div", { class: "seg", role: "group", "aria-label": "Video model", style: { display: "flex" } },
-        Object.entries(this.st.models).filter(([, x]) => x.modes[this.mode]).map(([k, x]) => h("button", { type: "button", style: { flex: 1 }, "aria-pressed": String(o.model === k),
+      h("div", { class: "seg model-seg", role: "group", "aria-label": "Video model" },
+        Object.entries(this.st.models).filter(([, x]) => x.modes[this.mode]).map(([k, x]) => h("button", { type: "button", "aria-pressed": String(o.model === k),
           onclick: () => { o.model = k; o.size = 0; this.save(); this.renderLeft(); }, title: x.label, class: "model-choice" },
           h("span", {}, x.short || x.label), x.modes[this.mode].ready ? null : h("small", {}, "not set up")))),
       h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, m.blurb, " ",
         h("button", { class: "linklike", type: "button", onclick: () => openAtelierModels("video") }, "Manage video models")));
     append(this.left, modelSeg);
-    if (!ms.ready || (ms.has_fast && !ms.fast_ready && o.fast)) append(this.left, this.setupCard());
+    if (o.model === "custom") append(this.left, this.customEl());
+    if (!ms.ready || (ms.has_fast && !ms.fast_ready && o.fast && !this.five)) append(this.left, this.setupCard());
+    if (this.gguf && !this.st.gguf.loaded) append(this.left, this.ggufCard());
 
     if (this.mode === "i2v") {
       const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", class: "hidden",
@@ -128,6 +144,7 @@ class VideoView {
       zone.addEventListener("dragleave", () => zone.classList.remove("over"));
       zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) this.upload(f); });
       append(this.left, zone, input);
+      if (this.image && !this.five && this.st.end_frame !== false) append(this.left, this.endFrameEl());
     }
 
     const pos = h("textarea", { rows: 5, value: o.positive, "aria-label": "Prompt",
@@ -162,7 +179,7 @@ class VideoView {
         })),
       h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "Negative prompt"), neg));
 
-    const sizes = m.sizes;
+    const sizes = this.sizes;
     if (o.size >= sizes.length) o.size = 0;
     const d = m.defaults;
     const fastOn = ms.has_fast && o.fast;
@@ -175,7 +192,8 @@ class VideoView {
         h("label", { class: "field grow" }, h("span", {}, "Length"),
           h("div", { class: "row" }, h("input", { type: "range", min: 2, max: 10, step: 1, value: o.seconds, "aria-label": "Length in seconds",
             oninput: (e) => { o.seconds = Number(e.target.value); secs.textContent = `${o.seconds} s`; this.save(); } }), secs))),
-      ms.has_fast ? h("label", { class: "switch", title: "LightX2V 4-step LoRAs: about ten times faster, with slightly calmer motion" },
+      this.motionEl(),
+      ms.has_fast && !this.five ? h("label", { class: "switch", title: "LightX2V 4-step LoRAs: about ten times faster, with slightly calmer motion" },
         h("input", { type: "checkbox", checked: o.fast, onchange: (e) => { o.fast = e.target.checked; this.save(); this.renderLeft(); } }),
         "Fast mode (4 steps)") : null,
       this.lorasEl(),
@@ -183,11 +201,19 @@ class VideoView {
         h("div", { class: "row wrap", style: { gap: "12px", marginTop: "10px" } },
           numField("Steps", o.steps, fastOn ? 4 : d.steps, (v) => { o.steps = v; this.save(); }),
           numField("CFG", o.cfg, fastOn ? 1 : d.cfg, (v) => { o.cfg = v; this.save(); }, 0.5),
+          numField("Shift", o.shift, fastOn ? 5 : d.shift, (v) => { o.shift = v; this.save(); }, 0.5,
+            "How much of the work goes to big shapes and motion. Higher suits larger, busier videos."),
+          this.five ? null : numField("Switch at", o.split, "half", (v) => { o.split = v; this.save(); }, 1,
+            "The step where the high-noise part hands over to the low-noise part. Empty means halfway."),
           h("label", { class: "field grow" }, h("span", {}, "Seed"),
             h("div", { class: "row" }, h("input", { type: "number", value: o.seed, min: -1, style: { width: "100%" },
               onchange: (e) => { o.seed = Number(e.target.value); this.save(); } }),
               iconBtn("dice-5", "Random seed each time", () => { o.seed = -1; this.save(); this.renderLeft(); }, "small")))),
-        h("p", { class: "faint", style: { fontSize: "12px", margin: "8px 0 0" } }, "Leave Steps and CFG empty to use the model's defaults. Seed −1 picks a new one each time.")));
+        h("div", { class: "row wrap", style: { gap: "12px", marginTop: "10px" } },
+          this.comboField("Sampler", "sampler", this.st.samplers, this.st.sampler_defaults[this.five ? "5b" : "14b"][0]),
+          this.comboField("Scheduler", "scheduler", this.st.schedulers, this.st.sampler_defaults[this.five ? "5b" : "14b"][1])),
+        h("p", { class: "faint", style: { fontSize: "12px", margin: "8px 0 0" } },
+          "Leave a box empty to use the model's default. Seed −1 picks a new one each time.")));
 
     this.goBtn = h("button", { type: "button", class: "btn primary big", onclick: () => this.generate() }, icon("clapperboard"), "Make video");
     this.hint = h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px", textAlign: "center" } });
@@ -195,8 +221,142 @@ class VideoView {
     this.updateButton();
   }
 
+  customEl() {
+    const o = this.o, c = this.st.custom, cu = o.custom;
+    const want = this.mode === "t2v" ? ["t2v", "ti2v", null] : ["i2v", "ti2v", null];
+    const usable = c.models.filter((x) => want.includes(x.variant));
+    const wrap = h("div", { class: "custom-models" });
+    if (!usable.length) {
+      append(wrap, h("p", { class: "muted", style: { margin: 0, fontSize: "13px" } },
+        `No ${this.mode === "t2v" ? "text" : "image"} to video Wan 2.2 models in your Library yet. Put merges or fine-tunes from Civitai `,
+        "(the High and Low files of a 14B, or a single 5B file) in ComfyUI\\models\\diffusion_models, or ",
+        h("button", { class: "linklike", type: "button", onclick: () => this.findLoras("", "checkpoint") }, "find them on Civitai"), "."));
+      return wrap;
+    }
+    const label = (x) => `${x.label}${x.variant === "ti2v" ? " (5B)" : ""}${x.file.toLowerCase().endsWith(".gguf") ? " · GGUF" : ""}`;
+    const pick = (key, list, emptyLabel, onpick) => h("select", { "aria-label": key, onchange: (e) => { cu[key] = e.target.value || null; onpick?.(); this.save(); this.renderLeft(); } },
+      emptyLabel ? h("option", { value: "" }, emptyLabel) : null,
+      list.map((x) => h("option", { value: x.name, selected: cu[key] === x.name }, label(x))));
+    if (!usable.some((x) => x.name === cu.high)) cu.high = (usable.find((x) => x.expert !== "low") || usable[0]).name;
+    const hi = this.highInfo;
+    const partner = () => {
+      const now = this.highInfo; if (!now || now.variant === "ti2v") return;
+      const guess = now.file.toLowerCase().replace(/high/g, "low");
+      const mate = usable.find((x) => x.name !== now.name && x.file.toLowerCase() === guess)
+        || usable.find((x) => x.name !== now.name && x.expert === "low" && x.variant === now.variant);
+      if (mate) cu.low = mate.name;
+    };
+    if (hi && hi.variant !== "ti2v" && !usable.some((x) => x.name === cu.low && x.name !== cu.high)) partner();
+    const highs = usable.filter((x) => x.expert !== "low");
+    const lows = usable.filter((x) => x.variant !== "ti2v" && x.name !== cu.high);
+    const te = h("select", { "aria-label": "Text encoder", onchange: (e) => { cu.te = e.target.value || null; this.save(); this.renderLeft(); } },
+      h("option", { value: "" }, `Default (${stem(c.default_te)})`),
+      c.text_encoders.filter((n) => n !== c.default_te).map((n) => h("option", { value: n, selected: cu.te === n }, stem(n))));
+    const defVae = c.default_vae[this.five ? "5b" : "14b"];
+    const vae = h("select", { "aria-label": "VAE", onchange: (e) => { cu.vae = e.target.value || null; this.save(); this.renderLeft(); } },
+      h("option", { value: "" }, `Default (${stem(defVae)})`),
+      c.vaes.filter((n) => n !== defVae).map((n) => h("option", { value: n, selected: cu.vae === n }, stem(n))));
+    const missingHelpers = !c.text_encoders.includes(c.default_te) && !cu.te || !c.vaes.includes(defVae) && !cu.vae;
+    append(wrap,
+      h("label", { class: "field" }, h("span", {}, hi?.variant === "ti2v" ? "Model (5B, one part)" : "High-noise part"),
+        pick("high", highs.length ? highs : usable, null, partner)),
+      hi && hi.variant !== "ti2v" ? h("label", { class: "field" }, h("span", {}, "Low-noise part"),
+        pick("low", lows, "Choose…")) : null,
+      h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "Text encoder and VAE"),
+        h("div", { class: "row wrap", style: { gap: "12px", marginTop: "8px" } },
+          h("label", { class: "field grow" }, h("span", {}, "Text encoder"), te),
+          h("label", { class: "field grow" }, h("span", {}, "VAE"), vae))),
+      missingHelpers ? h("div", { class: "setup-card" },
+        h("p", { class: "muted", style: { margin: "0 0 8px", fontSize: "13px" } },
+          "Your models also need Wan's text encoder and VAE (about 6.9 GB, from Comfy-Org on Hugging Face)."),
+        btn("Download them", async (e) => {
+          e.currentTarget.disabled = true;
+          try { await api.post("/api/video/download", { model: "custom", mode: this.mode, fast: false }); toast("Downloads queued", "success"); }
+          catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+        }, { cls: "primary small", ico: "download" })) : null);
+    return wrap;
+  }
+
+  ggufCard() {
+    const g = this.st.gguf;
+    return h("div", { class: "setup-card" },
+      h("h3", { style: { margin: "0 0 4px" } }, g.needs_restart ? "Restart ComfyUI to finish" : "GGUF support needed"),
+      h("p", { class: "muted", style: { margin: "0 0 8px", fontSize: "13px" } },
+        g.needs_restart ? (g.can_restart ? "GGUF support is installed. Restart ComfyUI to load it."
+          : "GGUF support is installed. Close and start ComfyUI again to load it.")
+          : ["GGUF models are compressed copies that need less graphics memory. ComfyUI reads them with the free add-on ",
+            h("a", { href: g.page, target: "_blank", rel: "noopener" }, g.name), ` (${g.license}). Atelier can install it for you.`]),
+      g.error ? h("p", { class: "lora-warn", style: { margin: "0 0 8px" } }, icon("triangle-alert"), h("span", {}, g.error)) : null,
+      g.needs_restart && g.can_restart
+        ? btn("Restart ComfyUI", async (e) => {
+            e.currentTarget.disabled = true;
+            try { await api.post("/api/comfy/restart", {}); toast("Restarting ComfyUI…", "info"); } catch (err) { errorToast(err); }
+          }, { cls: "primary", ico: "rotate-cw" })
+        : g.needs_restart ? null : btn(g.installing ? "Installing…" : "Install GGUF support", async (e) => {
+            e.currentTarget.disabled = true;
+            try { const r = await api.post("/api/addons/gguf/install", {}); toast(r.message, "info"); }
+            catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+          }, { cls: "primary", ico: "puzzle", disabled: g.installing }));
+  }
+
+  endFrameEl() {
+    const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp", class: "hidden",
+      onchange: () => input.files[0] && this.upload(input.files[0], "end") });
+    const e = this.endImage;
+    const zone = e
+      ? h("div", { class: "end-frame" }, h("img", { src: e.preview, alt: "Last frame" }),
+          h("div", { style: { display: "grid", gap: "4px", minWidth: 0 } }, h("strong", {}, "Last frame"),
+            h("span", { class: "faint", style: { fontSize: "12px" } }, "The video ends on this picture."),
+            h("div", { class: "row" }, btn("Change", () => input.click(), { cls: "small ghost", ico: "replace" }),
+              btn("Remove", () => { this.endImage = null; this.renderLeft(); }, { cls: "small ghost", ico: "x" }))))
+      : h("button", { type: "button", class: "end-frame empty", onclick: () => input.click(),
+          title: "Wan animates from the starting image to this one: good for transitions and loops (use the same image twice)." },
+          icon("flag"), h("span", {}, "Add a last frame (optional)"));
+    zone.addEventListener("dragover", (ev) => { ev.preventDefault(); zone.classList.add("over"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+    zone.addEventListener("drop", (ev) => { ev.preventDefault(); zone.classList.remove("over"); const f = ev.dataTransfer.files[0]; if (f) this.upload(f, "end"); });
+    return h("div", {}, zone, input);
+  }
+
+  motionEl() {
+    const o = this.o, it = this.st.interp;
+    if (it.nodes === false) return null;
+    if (!it.choices.includes(o.interp)) o.interp = 0;
+    const out = h("span", { class: "faint num", style: { fontSize: "12px" } }, o.interp ? `${this.fps * o.interp} fps` : `${this.fps} fps`);
+    return h("div", { class: "row wrap", style: { gap: "10px", alignItems: "end" } },
+      h("label", { class: "field", style: { minWidth: "150px" },
+        title: "Adds in-between frames with RIFE after filming, for smoother playback. Takes a few extra seconds; the length stays the same." },
+        h("span", {}, "Smoother motion"),
+        h("select", { onchange: (e) => { o.interp = Number(e.target.value); this.save(); this.renderLeft(); } },
+          it.choices.map((n) => h("option", { value: n, selected: o.interp === n }, n ? `${n}× frames` : "Off")))),
+      out,
+      o.interp && !it.ready ? btn(it.downloading ? "Downloading…" : `Download (${fmtBytes(it.size)})`, async (e) => {
+        e.currentTarget.disabled = true;
+        try { await api.post("/api/video/download", { model: o.model, mode: this.mode, fast: false, extra: "interp" }); toast("Download queued", "success"); }
+        catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+      }, { cls: "small", ico: "download", disabled: it.downloading }) : null);
+  }
+
+  comboField(label, key, list, def) {
+    const o = this.o;
+    return h("label", { class: "field grow" }, h("span", {}, label),
+      h("select", { onchange: (e) => { o[key] = e.target.value; this.save(); }, disabled: !list.length,
+        title: list.length ? "" : "Start ComfyUI to see the choices" },
+        h("option", { value: "" }, `Default (${def})`),
+        list.filter((x) => x !== def).map((x) => h("option", { value: x, selected: o[key] === x }, x))));
+  }
+
+  lowStrength(l) {
+    const v = l.strength_low ?? l.strength;
+    const out = h("output", {}, Number(v).toFixed(2));
+    const range = h("input", { type: "range", min: -1, max: 2, step: 0.05, value: v, "aria-label": `${stem(l.name)} strength on the low-noise part`,
+      oninput: () => { l.strength_low = parseFloat(range.value); out.textContent = l.strength_low.toFixed(2); this.save(); } });
+    return h("div", { class: "strength low", title: "Strength on the low-noise part (detail). The slider above sets the high-noise part (motion)." },
+      h("span", { class: "faint", style: { fontSize: "11.5px", width: "28px" } }, "Low"), range, out);
+  }
+
   lorasEl() {
-    const o = this.o, two = this.o.model !== "wan22_5b";
+    const o = this.o, two = !this.five;
     const known = new Map((this.st.loras || []).map((l) => [l.name, l]));
     const wrap = h("div", { class: "video-loras" });
     append(wrap, h("div", { class: "block-head", style: { marginBottom: "2px" } }, h("h2", {}, "LoRAs"),
@@ -206,6 +366,7 @@ class VideoView {
         btn("Add", (e) => this.pickLora(e.currentTarget), { cls: "small ghost", ico: "plus" }))));
     o.loras.forEach((l, i) => {
       const info = known.get(l.name);
+      const split = two && (l.expert || "both") === "both";
       const out = h("output", {}, Number(l.strength).toFixed(2));
       const range = h("input", { type: "range", min: -1, max: 2, step: 0.05, value: l.strength, "aria-label": `${stem(l.name)} strength`,
         oninput: () => { l.strength = parseFloat(range.value); out.textContent = l.strength.toFixed(2); this.save(); } });
@@ -217,7 +378,8 @@ class VideoView {
           onchange: (e) => { l.expert = e.target.value; this.save(); } },
           [["both", "Both"], ["high", "High noise"], ["low", "Low noise"]].map(([v, t]) => h("option", { value: v, selected: (l.expert || "both") === v }, t))) : h("span"),
         iconBtn("x", "Remove LoRA", () => { o.loras.splice(i, 1); this.save(); this.renderLeft(); }, "small"),
-        h("div", { class: "strength" }, range, out),
+        h("div", { class: "strength" }, split ? h("span", { class: "faint", style: { fontSize: "11.5px", width: "28px" } }, "High") : null, range, out),
+        split ? this.lowStrength(l) : null,
         info?.triggers?.length ? h("div", { class: "triggers" }, info.triggers.map((t) => h("button", { type: "button", class: "chip",
           title: "Add this trigger word to the prompt", onclick: () => this.addTrigger(t) }, h("span", {}, t)))) : null,
         info ? null : h("div", { class: "lora-warn" }, icon("triangle-alert"), h("span", {}, "This LoRA isn't in your Library any more."))));
@@ -259,8 +421,8 @@ class VideoView {
     this.save();
   }
 
-  findLoras(words) {
-    const preset = this.o.model === "wan22_5b" ? "wan-5b" : (this.mode === "t2v" ? "wan-t2v" : "wan-i2v");
+  findLoras(words, kind = "") {
+    const preset = kind === "checkpoint" ? "wan-models" : this.five ? "wan-5b" : (this.mode === "t2v" ? "wan-t2v" : "wan-i2v");
     location.hash = `#/library/_find/${preset}${words ? "/" + encodeURIComponent(words) : ""}`;
   }
 
@@ -279,7 +441,8 @@ class VideoView {
     const card = h("div", { class: "setup-card" },
       h("h3", { style: { margin: "0 0 4px" } }, ms.ready ? "Fast mode needs two small files" : `Set up ${this.m.label} for ${this.mode === "t2v" ? "text" : "image"} to video`),
       h("p", { class: "muted", style: { margin: "0 0 8px", fontSize: "13px" } },
-        `${files.length} file${files.length === 1 ? "" : "s"}, ${fmtBytes(total)}, ${this.o.model === "wan22_14b_anime" ? "from AIdeaLab (AnimeGen, Apache-2.0) and Comfy-Org on Hugging Face" : "from Comfy-Org's official repacks on Hugging Face"}. They go into ComfyUI's model folders.`),
+        `${files.length} file${files.length === 1 ? "" : "s"}, ${fmtBytes(total)}, ${{ wan22_14b_anime: "from AIdeaLab (AnimeGen, Apache-2.0) and Comfy-Org on Hugging Face",
+        wan22_14b_small: "from QuantStack's GGUF conversions and Comfy-Org on Hugging Face" }[this.o.model] || "from Comfy-Org's official repacks on Hugging Face"}. They go into ComfyUI's model folders.`),
       h("ul", { class: "file-list" }, files.map((f) => h("li", {}, h("span", {}, f.file), h("span", { class: "num faint" }, fmtBytes(f.size))))),
       this.setupProgress,
       btn(ms.downloading.length ? "Downloading…" : `Download ${fmtBytes(total)}`, async (e) => {
@@ -315,14 +478,19 @@ class VideoView {
     if (!store.comfy?.online) return "ComfyUI isn't running.";
     if (this.st.nodes === false) return "This ComfyUI is too old for Wan 2.2 video. Update ComfyUI first.";
     if (this.mode === "i2v" && !this.image) return "Choose a starting image.";
+    if (this.o.model === "custom" && !this.highInfo) return "Choose one of your Wan models.";
+    if (this.o.model === "custom" && !this.five && !this.o.custom.low) return "Choose the low-noise part too.";
+    if (this.gguf && !this.st.gguf.loaded) return "Install GGUF support first.";
+    if (this.o.interp && !this.st.interp.ready) return "Download the smoothing model, or turn Smoother motion off.";
     return null;
   }
 
-  async upload(file) {
+  async upload(file, which = "start") {
     if (file.size > 90 * 1024 * 1024) return toast("That image is too large (over 90 MB).", "error");
     try {
       const res = await api.upload("/api/upload?" + qs({ name: file.name }), file);
-      this.image = { ref: res.name, preview: URL.createObjectURL(file), width: res.width, height: res.height };
+      const img = { ref: res.name, preview: URL.createObjectURL(file), width: res.width, height: res.height };
+      if (which === "end") this.endImage = img; else this.image = img;
       this.renderLeft();
     } catch (e) { errorToast(e); }
   }
@@ -330,17 +498,23 @@ class VideoView {
   matchShape() {
     const r = this.image.width / this.image.height;
     let best = 0, diff = Infinity;
-    this.m.sizes.forEach((s, i) => { const d = Math.abs(Math.log((s.width / s.height) / r)); if (d < diff) { diff = d; best = i; } });
+    this.sizes.forEach((s, i) => { const d = Math.abs(Math.log((s.width / s.height) / r)); if (d < diff) { diff = d; best = i; } });
     this.o.size = best; this.save(); this.renderLeft();
   }
 
   async generate() {
     if (this.blocker()) return toast(this.blocker(), "info");
-    const o = this.o, s = this.m.sizes[o.size] || this.m.sizes[0];
+    const o = this.o, s = this.sizes[o.size] || this.sizes[0];
     if (!o.positive.trim()) return toast("Describe the video first.", "info");
     const body = { mode: this.mode, model: o.model, positive: o.positive, negative: o.negative, width: s.width, height: s.height,
       seconds: o.seconds, fast: this.ms.has_fast && o.fast, seed: o.seed, image: this.mode === "i2v" ? this.image.ref : null,
-      loras: o.loras.filter((l) => l.enabled !== false).map((l) => ({ name: l.name, strength: l.strength, expert: o.model === "wan22_5b" ? "both" : (l.expert || "both") })) };
+      loras: o.loras.filter((l) => l.enabled !== false).map((l) => ({ name: l.name, strength: l.strength,
+        strength_low: this.five || l.strength_low == null ? undefined : l.strength_low, expert: this.five ? "both" : (l.expert || "both") })),
+      interp: o.interp || 0, sampler: o.sampler || null, scheduler: o.scheduler || null,
+      end_image: this.mode === "i2v" && !this.five && this.endImage ? this.endImage.ref : null };
+    if (o.model === "custom") body.custom = { high: o.custom.high, low: this.five ? null : o.custom.low, te: o.custom.te || null, vae: o.custom.vae || null };
+    if (o.shift !== "" && o.shift != null) body.shift = Number(o.shift);
+    if (o.split !== "" && o.split != null && !this.five) body.split = Number(o.split);
     if (o.steps !== "" && o.steps != null) body.steps = Number(o.steps);
     if (o.cfg !== "" && o.cfg != null) body.cfg = Number(o.cfg);
     this.goBtn.disabled = true;
@@ -494,9 +668,11 @@ class VideoView {
   reuse(req) {
     const o = this.o;
     Object.assign(o, { model: req.model || o.model, positive: req.positive || "", negative: req.negative || "", seconds: req.seconds || o.seconds,
-      fast: req.fast !== false, seed: req.seed ?? -1, loras: (req.loras || []).map((l) => ({ ...l, enabled: true })) });
+      fast: req.fast !== false, seed: req.seed ?? -1, loras: (req.loras || []).map((l) => ({ ...l, enabled: true })),
+      sampler: req.sampler || "", scheduler: req.scheduler || "", shift: req.shift ?? "", split: req.split ?? "",
+      interp: req.interp || 0, custom: req.custom ? { ...req.custom } : o.custom });
     if (!this.st.models[o.model]?.modes[this.mode]) o.model = "wan22_5b";
-    const i = (this.st.models[o.model]?.sizes || []).findIndex((s) => s.width === req.width && s.height === req.height);
+    const i = (this.st.models[o.model] ? this.sizes : []).findIndex((s) => s.width === req.width && s.height === req.height);
     o.size = i >= 0 ? i : 0;
     this.save(); this.renderLeft();
     toast("Settings loaded", "success");
@@ -512,8 +688,8 @@ class VideoView {
   }
 }
 
-function numField(label, value, placeholder, onchange, step = 1) {
-  return h("label", { class: "field", style: { width: "96px" } }, h("span", {}, label),
+function numField(label, value, placeholder, onchange, step = 1, title = "") {
+  return h("label", { class: "field", style: { width: "96px" }, title }, h("span", {}, label),
     h("input", { type: "number", value: value ?? "", placeholder: String(placeholder), step, min: step < 1 ? 1 : 1,
       onchange: (e) => onchange(e.target.value === "" ? "" : Number(e.target.value)) }));
 }

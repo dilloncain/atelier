@@ -260,7 +260,7 @@ class CreateView {
     append(wrap, head);
     const curModel = this.opts.models?.find((x) => x.name === this.s.model);
     const modelLabel = curModel?.arch_label ? `this ${curModel.arch_label} model` : "this model";
-    const mism = this.s.loras.filter((l) => { const lo = this.opts.loras.find((x) => x.name === l.name); return lo && this.s.arch && !archOk(lo.arch, this.s.arch); }).length;
+    const mism = this.s.loras.filter((l) => { if (l.enabled === false) return false; const lo = this.opts.loras.find((x) => x.name === l.name); return lo && this.s.arch && !archOk(lo.arch, this.s.arch); }).length;
     if (mism) head.querySelector(".hint").after(h("span", { class: "badge warn", title: "Some LoRAs were made for a different kind of model" }, icon("triangle-alert"), `${mism} ${mism === 1 ? "doesn't" : "don't"} match`));
     this.s.loras.forEach((l, i) => {
       const info = this.opts.loras.find((x) => x.name === l.name);
@@ -273,7 +273,7 @@ class CreateView {
       range.addEventListener("dblclick", () => { l.strength = 1; range.value = 1; out.textContent = "1.00"; this.save(); });
       const row = h("div", { class: `lora ${l.enabled === false ? "off" : ""} ${ok ? "" : "mismatch"}` },
         h("label", { class: "switch", title: "Use this LoRA" }, h("input", { type: "checkbox", checked: l.enabled !== false,
-          onchange: (e) => { l.enabled = e.target.checked; this.save(); row.classList.toggle("off", !l.enabled); } })),
+          onchange: (e) => { l.enabled = e.target.checked; this.save(); if (ok) row.classList.toggle("off", !l.enabled); else this.renderControls(); } })),
         h("span", { class: "lora-name", title: l.name, onclick: (e) => this.openLoraPicker(e.currentTarget, i) }, info?.label || stem(l.name)),
         ok ? h("span") : h("span", { class: "badge warn", title: `Made for ${info.arch_label}` }, info.arch_label),
         iconBtn("x", "Remove LoRA", () => { this.s.loras.splice(i, 1); this.save(); this.renderControls(); }, "small"),
@@ -282,7 +282,9 @@ class CreateView {
           class: `chip ${active.has(t) ? "on" : ""}`, title: active.has(t) ? "Added to the prompt — click to leave it out" : "Click to add this trigger word to the prompt",
           onclick: (e) => { active.has(t) ? active.delete(t) : active.add(t); l.triggers = [...active]; e.currentTarget.classList.toggle("on"); this.save(); } },
           h("span", {}, t)))) : null,
-        ok ? null : h("div", { class: "lora-warn" }, icon("triangle-alert"),
+        ok ? null : l.enabled === false ? h("div", { class: "lora-warn muted" },
+          h("span", { class: "grow" }, `Switched off. It's made for ${info.arch_label}, so it wouldn't work with ${modelLabel} anyway.`)) :
+        h("div", { class: "lora-warn" }, icon("triangle-alert"),
           h("span", { class: "grow" }, `Made for ${info.arch_label}, so it won't work with ${modelLabel}. It will be ignored or spoil the image.`),
           l.enabled === false ? null : h("button", { class: "linklike", type: "button",
             onclick: () => { l.enabled = false; this.save(); this.renderControls(); } }, "Turn off")));
