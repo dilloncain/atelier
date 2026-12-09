@@ -676,3 +676,42 @@ class CloseWatcherTests(unittest.TestCase):
         app2.bus.subscriber_count = 0
         self.now = 5000
         self.assertFalse(off.tick())
+
+
+class IdleUnloaderTests(unittest.TestCase):
+    def test_unloads_once_after_idle_minutes(self):
+        from types import SimpleNamespace
+
+        from atelier.idleunload import IdleUnloader
+        self.now = 0.0
+        freed, toasts = [], []
+        app = SimpleNamespace(
+            settings=SimpleNamespace(current=SimpleNamespace(free_vram_after=10)),
+            monitor=SimpleNamespace(online=True, queue_counts={"running": 1, "pending": 0}),
+            jobs=SimpleNamespace(active=lambda: []),
+            comfy=SimpleNamespace(free=lambda: freed.append(self.now)),
+            bus=SimpleNamespace(publish=lambda k, d: toasts.append(d)))
+        u = IdleUnloader(app, clock=lambda: self.now)
+        self.assertFalse(u.tick())                       # Krita or Atelier is generating
+        app.monitor.queue_counts = {"running": 0, "pending": 0}
+        self.now = 9 * 60
+        self.assertFalse(u.tick())
+        self.now = 10 * 60 + 1
+        self.assertTrue(u.tick())
+        self.now = 60 * 60
+        self.assertFalse(u.tick())                       # already unloaded; don't repeat
+        self.assertEqual(len(freed), 1)
+        app.monitor.queue_counts = {"running": 0, "pending": 1}
+        u.tick()
+        app.monitor.queue_counts = {"running": 0, "pending": 0}
+        app.settings.current.free_vram_after = 0         # "Never"
+        self.now = 10 ** 6
+        self.assertFalse(u.tick())
+        app.monitor.online = False                       # restarted ComfyUI has nothing loaded
+        app.settings.current.free_vram_after = 10
+        self.assertFalse(u.tick())
+        app.monitor.online = True
+        self.now += 11 * 60
+        self.assertFalse(u.tick())
+        self.assertEqual(len(freed), 1)
+        self.assertIn("Freed VRAM", toasts[0]["message"])

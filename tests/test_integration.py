@@ -256,7 +256,26 @@ class IntegrationTest(unittest.TestCase):
         st, data = self.env.post("/api/prompt/favorites/tag", {"tag": "rim light"})
         self.assertFalse(data["favorite"])
         st, recipes = self.env.get("/api/recipes")
-        self.assertTrue(any(r["name"] == "Yoruichi" for r in recipes["items"]))
+        self.assertEqual(recipes["items"], [])            # new installs start without profiles
+
+    def test_profiles_save_import_and_validate(self):
+        code, p = self.env.post("/api/recipes", {"name": " Anime fast ", "kind": "video", "include_prompt": False,
+                                                 "request": {"model": "wan22_14b", "fast": True}, "junk": 1})
+        self.assertEqual(code, 200, p)
+        self.assertEqual((p["name"], p["kind"], p["include_prompt"]), ("Anime fast", "video", False))
+        self.assertNotIn("junk", p)
+        code, _ = self.env.post("/api/recipes", {"name": "x", "kind": "image"})
+        self.assertEqual(code, 400)
+        code, r = self.env.post("/api/recipes/import", {"items": [
+            {"id": p["id"], "name": "Shared", "kind": "image", "request": {"model": "a.safetensors"}},
+            {"name": ""}, "nonsense"]})
+        self.assertEqual((code, r["added"]), (200, 1))
+        self.assertNotEqual(r["items"][0]["id"], p["id"])  # imports never overwrite an existing profile
+        self.assertTrue(r["items"][0]["include_prompt"])
+        code, _ = self.env.post("/api/recipes/import", {"items": [{"name": "no settings"}]})
+        self.assertEqual(code, 400)
+        _, all_ = self.env.get("/api/recipes")
+        self.assertEqual(sorted(x["name"] for x in all_["items"]), ["Anime fast", "Shared"])
 
     # -- other services ---------------------------------------------------------------------
     def test_doctor_detects_and_applies_patch(self):
@@ -476,13 +495,16 @@ class VideoTest(unittest.TestCase):
         write_safetensors(m / "loras" / "sdxl_thing.safetensors", {"lora_unet_input_blocks_0.lora_down.weight": ("F16", [4, 8])})
         self.env.post("/api/models/refresh", {})
         _, st = self.env.get("/api/video/status")
-        self.assertNotIn("t2v", st["models"]["wan22_14b_anime"]["modes"])
+        self.assertFalse(st["models"]["wan22_14b_anime"]["modes"]["t2v"]["ready"])
         self.assertTrue(st["models"]["wan22_14b_anime"]["modes"]["i2v"]["ready"])
         names = {x["file"]: x for x in st["loras"]}
         self.assertEqual(set(names), {"anime_style_high_noise.safetensors", "anime_style_low_noise.safetensors"})
         self.assertEqual(names["anime_style_high_noise.safetensors"]["expert"], "high")
         with self.assertRaises(VideoError):
-            normalize({"mode": "t2v", "model": "wan22_14b_anime", "positive": "x"})
+            normalize({"mode": "t2v", "model": "nope", "positive": "x"})
+        t2v = normalize({"mode": "t2v", "model": "wan22_14b_anime", "positive": "x"})
+        gt, _ = build(t2v, 1, "p")
+        self.assertIn(FILES["anime_t2v_high"].name, [n["inputs"].get("unet_name") for n in gt.values()])
         # LoRAs land on the right expert; the anime model loads as fp8 and gets its style prefix
         req = normalize({"mode": "i2v", "model": "wan22_14b_anime", "positive": "she waves", "image": "a.png",
                          "loras": [{"name": "anime_style_high_noise.safetensors"},
