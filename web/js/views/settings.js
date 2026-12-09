@@ -12,6 +12,8 @@ const SECTIONS = [
     ["comfy_autostart", "Start ComfyUI with Atelier", "Launch it in the background when Atelier opens."],
     ["comfy_autorestart", "Restart it if it crashes", "Up to three times in five minutes."],
     ["comfy_stop_on_exit", "Stop ComfyUI when Atelier quits", "Off keeps it running for Krita and other tools."],
+    ["free_vram_after", "Free VRAM when idle", "ComfyUI keeps the last models in your graphics card's memory so the next picture starts at once. After this long with nothing running (Krita included), Atelier unloads them so games and other apps get the memory back. ComfyUI keeps running; the next job just takes a few seconds longer to start.", "choice",
+      { 0: "Never", 5: "After 5 minutes", 10: "After 10 minutes", 15: "After 15 minutes", 30: "After 30 minutes", 60: "After 1 hour" }],
     ["auto_repair", "Re-apply known fixes before launch", "Atelier keeps a small patch for a ComfyUI memory bug and re-applies it after ComfyUI updates."],
     ["comfy_dir", "ComfyUI folder", "Leave empty to detect it, or paste any path in it (a folder, main.py, its python.exe).", "path"],
     ["comfy_python", "Python for ComfyUI", "Leave empty to use ComfyUI's own venv.", "path"],
@@ -38,6 +40,7 @@ const SECTIONS = [
   ]],
   ["Atelier", [
     ["open_on_launch", "When Atelier starts", "", "choice", { app: "Open its own window", tab: "Open a browser tab", none: "Do nothing" }],
+    ["notify_done", "Tell me when it's done", "When everything in the queue has finished and Atelier isn't the window in front, it shows a Windows notification and plays a short chime."],
     ["quit_when_closed", "Quit when the window is closed", "About half a minute after the last Atelier window closes, Atelier stops, and so does ComfyUI if Atelier started it. It waits while something is generating or downloading, or while Krita is open."],
     ["port", "Atelier's port", "Takes effect next time Atelier starts.", "number"],
     ["krita_exe", "Krita program", "Leave empty to detect it.", "path"],
@@ -69,7 +72,7 @@ class SettingsView {
         const val = settings[key];
         let control;
         if (type === "bool") control = h("label", { class: "switch", style: { justifySelf: "end" } }, h("input", { type: "checkbox", checked: !!val, "aria-label": label, onchange: (e) => this.save(key, e.target.checked) }));
-        else if (type === "choice") control = h("select", { "aria-label": label, onchange: (e) => this.save(key, e.target.value) }, Object.entries(choices).map(([v, l]) => h("option", { value: v, selected: v === val }, l)));
+        else if (type === "choice") control = h("select", { "aria-label": label, onchange: (e) => this.save(key, e.target.value) }, Object.entries(choices).map(([v, l]) => h("option", { value: v, selected: v === String(val) }, l)));
         else {
           const placeholder = key === "comfy_dir" ? resolved.comfy_dir : key === "comfy_python" ? resolved.comfy_python : key === "krita_exe" ? resolved.krita_exe : "";
           control = h("input", { type: type === "number" ? "number" : "text", value: val ?? "", placeholder, "aria-label": label, onchange: (e) => this.save(key, type === "number" ? Number(e.target.value) : e.target.value) });
@@ -141,6 +144,10 @@ class SettingsView {
   }
 
   async save(key, value) {
+    if (key === "notify_done" && value && "Notification" in window && Notification.permission !== "granted") {
+      const perm = await Notification.requestPermission().catch(() => "denied");
+      if (perm !== "granted") toast("Notifications are blocked for Atelier, so you'll only hear the chime. You can allow them from the lock icon next to the address.", "warn");
+    }
     if (key === "comfy_dir" && String(value).trim()) {  // accept any pasted path in or around ComfyUI
       try {
         const r = await api.post("/api/locate/check", { path: value });

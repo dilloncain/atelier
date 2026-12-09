@@ -10,7 +10,16 @@ import { openAtelierModels } from "../atelier-models.js";
 const KIND_ICONS = { checkpoints: "box", diffusion_models: "box", loras: "layers", vae: "aperture", text_encoders: "type",
   upscale_models: "maximize-2", controlnet: "git-branch", clip_vision: "scan-eye", ipadapter: "image", embeddings: "tag", inpaint: "eraser" };
 const CIV_TYPES = [["Checkpoint", "Checkpoints"], ["LORA", "LoRAs"], ["LoCon", "LyCORIS"], ["TextualInversion", "Embeddings"], ["VAE", "VAE"], ["Upscaler", "Upscalers"], ["Controlnet", "ControlNet"]];
-const CIV_BASES = ["Illustrious", "NoobAI", "Pony", "SDXL 1.0", "SD 1.5", "ZImageTurbo", "Flux.1 D"];
+const CIV_BASES = ["Illustrious", "NoobAI", "Pony", "SDXL 1.0", "SD 1.5", "ZImageTurbo", "Flux.1 D",
+  "Wan Video 2.2 T2V-A14B", "Wan Video 2.2 I2V-A14B", "Wan Video 2.2 TI2V-5B"];
+const BASE_LABELS = { "Wan Video 2.2 T2V-A14B": "Wan 2.2 text to video", "Wan Video 2.2 I2V-A14B": "Wan 2.2 image to video",
+  "Wan Video 2.2 TI2V-5B": "Wan 2.2 5B" };
+// #/library/_find/<preset>[/<words>]: open Civitai search already filtered (used by the Video page)
+const FIND_PRESETS = {
+  "wan-t2v": { types: ["LORA"], base: ["Wan Video 2.2 T2V-A14B"] },
+  "wan-i2v": { types: ["LORA"], base: ["Wan Video 2.2 I2V-A14B"] },
+  "wan-5b": { types: ["LORA"], base: ["Wan Video 2.2 TI2V-5B"] },
+};
 
 export function mount(root, rest) {
   const v = new LibraryView(root);
@@ -22,7 +31,8 @@ class LibraryView {
   constructor(root) { this.root = root; this.kind = "checkpoints"; this.q = ""; this.items = []; this.offs = []; }
 
   async init(rest) {
-    if (rest?.[0]) this.kind = rest[0];
+    const find = this.findPreset(rest);
+    if (rest?.[0] && !find) this.kind = rest[0];
     append(this.root, h("div", { class: "page" },
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Library"), h("p", {}, "Every model ComfyUI can see, identified against Civitai by its exact file hash.")),
@@ -37,10 +47,28 @@ class LibraryView {
     this.offs.push(on("download", () => this.renderDownloadsBadge()));
     this.offs.push(on("hash", (d) => this.onHash(d)));
     await this.load();
+    if (find) this.openFind(find);
+  }
+
+  findPreset(rest) {
+    if (rest?.[0] !== "_find" || !FIND_PRESETS[rest[1]]) return null;
+    return { ...FIND_PRESETS[rest[1]], q: decodeURIComponent(rest[2] || "") };
+  }
+
+  openFind(f) {
+    this.kind = "loras";
+    this.searchState = { q: f.q, types: f.types, base: f.base, sort: "Highest Rated", period: "AllTime", nsfw: false, items: [], cursor: null };
+    history.replaceState(null, "", "#/library/loras");
+    this.load();
+    this.openSearch();
   }
 
   unmount() { this.offs.forEach((f) => f()); this.drawer.remove(); }
-  route(rest) { if (rest?.[0] && rest[0] !== this.kind) { this.kind = rest[0]; this.load(); } }
+  route(rest) {
+    const find = this.findPreset(rest);
+    if (find) return this.openFind(find);
+    if (rest?.[0] && rest[0] !== this.kind) { this.kind = rest[0]; this.load(); }
+  }
 
   async load() {
     try {
@@ -289,7 +317,7 @@ class LibraryView {
         this.detailRef ? null : h("div", {},
           h("div", { class: "search-bar" }, q, sort, btn("Search", () => { st.q = q.value; this.runSearch(); }, { cls: "primary" })),
           h("div", { class: "filters" }, CIV_TYPES.map(([t, l]) => chip(l, st.types.includes(t), () => { st.types = st.types.includes(t) ? st.types.filter((x) => x !== t) : [...st.types, t]; }))),
-          h("div", { class: "filters" }, CIV_BASES.map((b) => chip(b, st.base.includes(b), () => { st.base = st.base.includes(b) ? st.base.filter((x) => x !== b) : [...st.base, b]; })),
+          h("div", { class: "filters" }, CIV_BASES.map((b) => chip(BASE_LABELS[b] || b, st.base.includes(b), () => { st.base = st.base.includes(b) ? st.base.filter((x) => x !== b) : [...st.base, b]; })),
             h("label", { class: "switch", style: { marginLeft: "auto" } }, h("input", { type: "checkbox", checked: st.nsfw, onchange: (e) => { st.nsfw = e.target.checked; this.runSearch(); } }), "Include mature results")),
           !store.secrets.civitai ? h("p", { class: "model-hint" }, icon("key-round"), "Some models need a Civitai API key to download. Add one in ", h("a", { href: "#/settings" }, "Settings"), ".") : null),
         this.resultsEl));

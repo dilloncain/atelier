@@ -2,11 +2,18 @@
 import { h, icon, iconBtn, btn, clear, fmtBytes, fmtAgo, stem, append } from "../dom.js";
 import { api, qs } from "../api.js";
 import { store, on } from "../store.js";
-import { toast, errorToast, confirmDialog, picker } from "../ui.js";
+import { toast, errorToast, confirmDialog, picker, menu } from "../ui.js";
 import { openAtelierModels } from "../atelier-models.js";
-import { copyText, improvePrompt } from "../shared.js";
+import { ProfileBar } from "../profiles.js";
+import { copyText, improvePrompt, openInCreate } from "../shared.js";
 
 export function mount(root, rest, mode) { const v = new VideoView(root, mode); v.init(); return v; }
+
+// Camera moves Wan 2.2 follows well when they're written into the prompt.
+const CAMERA = [["Still", "static camera"], ["Push in", "the camera slowly pushes in"], ["Pull back", "the camera slowly pulls back"],
+  ["Pan left", "the camera pans left"], ["Pan right", "the camera pans right"], ["Tilt up", "the camera tilts up"],
+  ["Orbit", "the camera orbits around the subject"], ["Tracking", "tracking shot following the subject"],
+  ["Handheld", "handheld camera, slight shake"], ["Crane up", "crane shot rising upward"]];
 
 const DEFAULTS = { model: "wan22_5b", positive: "", negative: "", size: 0, seconds: 5, fast: true, seed: -1, steps: "", cfg: "", loras: [] };
 export const videoUrl = (id, download = false) => "/api/video/file?" + qs({ id, download: download ? 1 : "", r: 2 });
@@ -16,12 +23,22 @@ class VideoView {
     this.root = root; this.mode = mode; this.offs = [];
     this.o = { ...DEFAULTS };
     this.image = null;      // {ref, preview, width, height}
+    this.profiles = new ProfileBar({ kind: "video", capture: () => structuredClone(this.o), apply: (settings) => {
+      Object.assign(this.o, settings);
+      if (!Array.isArray(this.o.loras)) this.o.loras = [];
+      if (!this.st?.models[this.o.model]?.modes[this.mode]) {
+        toast(`That profile's model doesn't do ${this.mode === "t2v" ? "text" : "image"} to video, so Wan 2.2 5B is used`, "warn");
+        this.o.model = "wan22_5b";
+      }
+      this.save(); this.renderLeft();
+    } });
     this.jobs = new Set();
     this.current = null;    // id of the video shown in the player
   }
 
   async init() {
     try { const s = await api.get("/api/ui-state"); if (s.video) Object.assign(this.o, s.video); } catch { /* first run */ }
+    if (store.pendingVideoState) { Object.assign(this.o, store.pendingVideoState); store.pendingVideoState = null; this.save(); }
     this.left = h("section", { class: "panel panel-pad", style: { display: "grid", gap: "16px", alignContent: "start" } });
     this.right = h("section", { style: { display: "grid", gap: "16px", alignContent: "start", minWidth: 0 } });
     const t2v = this.mode === "t2v";
@@ -51,8 +68,13 @@ class VideoView {
     await Promise.all([this.loadStatus(), this.loadList()]);
   }
 
-  unmount() { this.offs.forEach((f) => f()); document.removeEventListener("paste", this.paste); document.removeEventListener("keydown", this.keys); }
-  save() { api.post("/api/ui-state", { key: "video", value: this.o }).catch(() => {}); }
+  unmount() {
+    if (this.saveTimer) { clearTimeout(this.saveTimer); api.post("/api/ui-state", { key: "video", value: this.o }).catch(() => {}); }
+    this.offs.forEach((f) => f()); document.removeEventListener("paste", this.paste); document.removeEventListener("keydown", this.keys); }
+  save() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => { this.profiles.refresh(); api.post("/api/ui-state", { key: "video", value: this.o }).catch(() => {}); }, 300);
+  }
 
   async loadStatus() {
     try { this.st = await api.get("/api/video/status"); } catch (e) { return errorToast(e); }
@@ -75,6 +97,7 @@ class VideoView {
     if (!this.st) return;
     const o = this.o, m = this.m, ms = this.ms;
     clear(this.left);
+    append(this.left, this.profiles.el);
     const modelSeg = h("div", { style: { display: "grid", gap: "6px" } },
       h("div", { class: "seg", role: "group", "aria-label": "Video model", style: { display: "flex" } },
         Object.entries(this.st.models).filter(([, x]) => x.modes[this.mode]).map(([k, x]) => h("button", { type: "button", style: { flex: 1 }, "aria-pressed": String(o.model === k),
@@ -124,6 +147,17 @@ class VideoView {
           iconBtn("x", "Clear the prompt", () => { o.positive = ""; pos.value = ""; this.save(); pos.focus(); }, "small prompt-clear"))),
       h("p", { class: "faint", style: { margin: "-8px 0 0", fontSize: "12px" } },
         "Describe the subject, the motion and the camera. Wan likes full sentences more than tags."),
+      h("div", { class: "camera-chips", role: "group", "aria-label": "Camera moves" }, h("span", { class: "faint" }, "Camera"),
+        CAMERA.map(([label, phrase]) => {
+          const on = o.positive.toLowerCase().includes(phrase);
+          return h("button", { type: "button", class: `chip ${on ? "on" : ""}`, title: on ? "Remove from the prompt" : `Adds “${phrase}” to the prompt`,
+            onclick: () => {
+              let t = pos.value;
+              if (t.toLowerCase().includes(phrase)) t = t.replace(new RegExp(`[,;.]?\\s*${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i"), "").trim();
+              else t = t.trim() ? `${t.trim().replace(/[,.;]\s*$/, "")}, ${phrase}` : phrase;
+              o.positive = t; pos.value = t; this.save(); this.renderLeft();
+            } }, h("span", {}, label));
+        })),
       h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "Negative prompt"), neg));
 
     const sizes = m.sizes;
@@ -165,7 +199,9 @@ class VideoView {
     const wrap = h("div", { class: "video-loras" });
     append(wrap, h("div", { class: "block-head", style: { marginBottom: "2px" } }, h("h2", {}, "LoRAs"),
       h("span", { class: "hint" }, o.loras.length ? `${o.loras.filter((l) => l.enabled !== false).length} active` : ""),
-      h("div", { class: "tools" }, btn("Add", (e) => this.pickLora(e.currentTarget), { cls: "small ghost", ico: "plus" }))));
+      h("div", { class: "tools" },
+        btn("Find", () => this.findLoras(""), { cls: "small ghost", ico: "search", title: "Find Wan 2.2 LoRAs for this model on Civitai" }),
+        btn("Add", (e) => this.pickLora(e.currentTarget), { cls: "small ghost", ico: "plus" }))));
     o.loras.forEach((l, i) => {
       const info = known.get(l.name);
       const out = h("output", {}, Number(l.strength).toFixed(2));
@@ -186,10 +222,10 @@ class VideoView {
     });
     if (!o.loras.length) {
       append(wrap, h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } },
-        "Optional. Add LoRAs made for Wan 2.2 for a style, a character or a kind of motion. For anime, the ",
-        h("a", { href: "https://civitai.com/models/2222779", target: "_blank", rel: "noopener" }, "Anime Style (I2V)"), " and ",
-        h("a", { href: "https://civitai.com/models/2200950", target: "_blank", rel: "noopener" }, "Anime Style (T2V)"),
-        " LoRAs on Civitai work well: paste the link in Library → Paste a link, then add both the High and Low files here."));
+        "Optional. LoRAs made for Wan 2.2 add a style, a character or a kind of motion. ",
+        h("button", { class: "linklike", type: "button", onclick: () => this.findLoras("") }, "Find them on Civitai"),
+        o.model === "wan22_14b_anime" ? "." : [" or ", h("button", { class: "linklike", type: "button", onclick: () => this.findLoras("anime") }, "look for anime styles"), "."],
+        " Download both the High and Low file, then press Add."));
     }
     return wrap;
   }
@@ -214,6 +250,11 @@ class VideoView {
     }, { placeholder: "Search LoRAs…", empty: "No Wan LoRAs yet. In the Library, use Paste a link with a Civitai link." });
   }
 
+  findLoras(words) {
+    const preset = this.o.model === "wan22_5b" ? "wan-5b" : (this.mode === "t2v" ? "wan-t2v" : "wan-i2v");
+    location.hash = `#/library/_find/${preset}${words ? "/" + encodeURIComponent(words) : ""}`;
+  }
+
   addTrigger(t) {
     const o = this.o;
     if (o.positive.toLowerCase().includes(t.toLowerCase())) return toast("Already in the prompt", "info");
@@ -229,7 +270,7 @@ class VideoView {
     const card = h("div", { class: "setup-card" },
       h("h3", { style: { margin: "0 0 4px" } }, ms.ready ? "Fast mode needs two small files" : `Set up ${this.m.label} for ${this.mode === "t2v" ? "text" : "image"} to video`),
       h("p", { class: "muted", style: { margin: "0 0 8px", fontSize: "13px" } },
-        `${files.length} file${files.length === 1 ? "" : "s"}, ${fmtBytes(total)}, ${this.o.model === "wan22_14b_anime" ? "from AIdeaLab (AnimeGen I2V, Apache-2.0) and Comfy-Org on Hugging Face" : "from Comfy-Org's official repacks on Hugging Face"}. They go into ComfyUI's model folders.`),
+        `${files.length} file${files.length === 1 ? "" : "s"}, ${fmtBytes(total)}, ${this.o.model === "wan22_14b_anime" ? "from AIdeaLab (AnimeGen, Apache-2.0) and Comfy-Org on Hugging Face" : "from Comfy-Org's official repacks on Hugging Face"}. They go into ComfyUI's model folders.`),
       h("ul", { class: "file-list" }, files.map((f) => h("li", {}, h("span", {}, f.file), h("span", { class: "num faint" }, fmtBytes(f.size))))),
       this.setupProgress,
       btn(ms.downloading.length ? "Downloading…" : `Download ${fmtBytes(total)}`, async (e) => {
@@ -325,13 +366,16 @@ class VideoView {
     if (cur) {
       const meta = cur.meta || {};
       append(this.right, h("div", { class: "panel video-player" },
-        h("video", { src: videoUrl(cur.id), controls: true, autoplay: true, loop: true, muted: true, playsinline: true }),
+        this.playerEl = h("video", { src: videoUrl(cur.id), controls: true, autoplay: true, loop: true, muted: true, playsinline: true }),
         h("div", { class: "row wrap", style: { justifyContent: "space-between", padding: "10px 14px", gap: "10px" } },
           h("div", { style: { minWidth: 0, flex: 1 } },
             h("div", { style: { fontSize: "13.5px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: meta.positive || "" }, meta.positive || cur.name),
             h("div", { class: "faint num", style: { fontSize: "12px" } }, [meta.model, meta.width ? `${meta.width}×${meta.height}` : null,
               meta.seconds ? `${meta.seconds} s` : null, meta.seed != null ? `seed ${meta.seed}` : null, fmtBytes(cur.size), fmtAgo(cur.mtime)].filter(Boolean).join(" · "))),
           h("div", { class: "row" },
+            btn("Continue", () => this.continueFrom(cur), { cls: "small ghost", ico: "fast-forward",
+              title: "Make the next clip: Image to video starting from this clip's last frame, with the same settings" }),
+            iconBtn("image", "Use a frame of this clip", (e) => this.frameMenu(e.currentTarget, cur), "small"),
             meta.request ? btn("Reuse settings", () => this.reuse(meta.request), { cls: "small ghost", ico: "rotate-ccw" }) : null,
             meta.positive ? iconBtn("copy", "Copy prompt", () => copyText(meta.positive, "Prompt copied"), "small") : null,
             h("a", { class: "btn small ghost", href: videoUrl(cur.id, true), download: cur.name }, icon("download"), "Save"),
@@ -366,6 +410,76 @@ class VideoView {
           h("span", { class: "faint", style: { fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, j.summary?.positive || ""),
           btn("Stop", () => api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`).catch(errorToast), { cls: "small ghost", ico: "square" }))));
     }
+  }
+
+  /** A PNG of the player's current frame, or the last frame when last=true. */
+  async grabFrame(last) {
+    const v = this.playerEl;
+    if (!v) throw new Error("No clip is open");
+    if (v.readyState < 1) await new Promise((r) => v.addEventListener("loadedmetadata", r, { once: true }));
+    v.pause();
+    if (last) {
+      const target = Math.max(0, v.duration - 0.04);
+      if (Math.abs(v.currentTime - target) > 0.01) {
+        await new Promise((r) => { v.addEventListener("seeked", r, { once: true }); v.currentTime = target; });
+      }
+    }
+    if (v.readyState < 2) await new Promise((r) => v.addEventListener("loadeddata", r, { once: true }));
+    const c = h("canvas", { width: v.videoWidth, height: v.videoHeight });
+    c.getContext("2d").drawImage(v, 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    const t = v.currentTime.toFixed(2).replace(".", "_");
+    return new File([blob], `${stem(this.items.find((x) => x.id === this.current)?.name || "clip")}_frame_${t}.png`, { type: "image/png" });
+  }
+
+  async continueFrom(cur) {
+    let file;
+    try { file = await this.grabFrame(true); } catch (e) { return errorToast(e); }
+    const req = cur.meta?.request || {};
+    try {
+      const res = await api.upload("/api/upload?" + qs({ name: file.name }), file);
+      const img = { ref: res.name, preview: URL.createObjectURL(file), width: res.width, height: res.height };
+      const model = req.model && this.st.models[req.model]?.modes.i2v ? req.model : this.o.model;
+      const next = { ...this.o, model, positive: req.positive || this.o.positive, negative: req.negative ?? this.o.negative,
+        seconds: req.seconds || this.o.seconds, fast: req.fast !== false, seed: -1,
+        loras: req.model === model && req.mode === "i2v" ? (req.loras || []).map((l) => ({ ...l, enabled: true })) : this.o.loras };
+      const i = (this.st.models[model]?.sizes || []).findIndex((s) => s.width === req.width && s.height === req.height);
+      next.size = i >= 0 ? i : 0;
+      if (this.mode === "i2v") {
+        Object.assign(this.o, next); this.image = img; this.save(); this.renderLeft();
+      } else {
+        Object.assign(this.o, next);          // saved again when this page closes, so it can't be overwritten
+        store.pendingVideoState = next;
+        store.pendingVideo = img;
+        location.hash = "#/i2v";
+      }
+      toast("Starting from the last frame. Describe what happens next, then Generate.", "success");
+    } catch (e) { errorToast(e); }
+  }
+
+  frameMenu(anchor, cur) {
+    const take = async (last, then) => { try { then(await this.grabFrame(last)); } catch (e) { errorToast(e); } };
+    const toCreate = async (file) => {
+      const res = await api.upload("/api/upload?" + qs({ name: file.name }), file);
+      openInCreate({ source: { name: res.name, preview: URL.createObjectURL(file), width: res.width, height: res.height }, mode: "img2img" });
+    };
+    const save = (file) => {
+      const a = h("a", { href: URL.createObjectURL(file), download: file.name }); append(document.body, a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    menu(anchor, [
+      { label: "Save the frame on screen as PNG", icon: "download", run: () => take(false, save) },
+      { label: "Save the last frame as PNG", icon: "download", run: () => take(true, save) },
+      { label: "Frame on screen to Image to image", icon: "image", run: () => take(false, (f) => toCreate(f).catch(errorToast)) },
+      { label: "Frame on screen to Image to video", icon: "film", run: () => take(false, async (f) => {
+        try {
+          const res = await api.upload("/api/upload?" + qs({ name: f.name }), f);
+          const img = { ref: res.name, preview: URL.createObjectURL(f), width: res.width, height: res.height };
+          if (this.mode === "i2v") { this.image = img; this.renderLeft(); } else { store.pendingVideo = img; location.hash = "#/i2v"; }
+        } catch (e) { errorToast(e); }
+      }) },
+    ]);
+    if (cur) this.playerEl?.pause();
   }
 
   reuse(req) {

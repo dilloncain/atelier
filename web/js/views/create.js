@@ -4,6 +4,7 @@ import { api, qs } from "../api.js";
 import { store, on } from "../store.js";
 import { toast, errorToast, picker, menu, popover, closePopover, dialog, promptDialog, confirmDialog } from "../ui.js";
 import { PromptEditor, entries, invalidatePromptCaches } from "../prompt.js";
+import { ProfileBar } from "../profiles.js";
 import { modelOptions, thumbUrl, fileUrl, modelPreviewUrl, reuseSettings, useAsSource, openInKrita, setFavorite,
          reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, embeddingToken, improvePrompt } from "../shared.js";
 
@@ -46,6 +47,8 @@ class CreateView {
     this.lastSeed = null;
     this.offs = [];
     this.save = debounce(() => this.persist(), 600);
+    this.profiles = new ProfileBar({ kind: "image", capture: () => this.request(),
+      apply: (settings) => this.applyLoad({ request: settings, partial: true, quiet: true }) });
   }
 
   async init() {
@@ -93,6 +96,7 @@ class CreateView {
   }
 
   persist() {
+    this.profiles?.refresh();
     const { source_preview, ...rest } = this.s;
     api.post("/api/ui-state", { key: "create", value: { ...rest, source_preview } }).catch(() => {});
     api.post("/api/ui-state", { key: "create_ui", value: this.ui }).catch(() => {});
@@ -125,6 +129,7 @@ class CreateView {
     clear(this.controlsEl);
     const s = this.s;
     const body = h("div", { class: "controls-scroll" },
+      this.profiles.el,
       this.modeBlock(),
       s.mode !== "upscale" || s.upscale.refine ? this.modelBlock() : null,
       s.mode !== "txt2img" ? this.sourceBlock() : null,
@@ -374,7 +379,6 @@ class CreateView {
       iconBtn("shuffle", "Wildcards", (e) => this.openWildcards(e.currentTarget)),
       iconBtn("tag", "Embeddings (textual inversions)", (e) => this.openEmbeddings(e.currentTarget)),
       iconBtn("history", "Prompt history", (e) => this.openHistory(e.currentTarget)),
-      iconBtn("book-open", "Recipes (saved setups)", (e) => this.openRecipes(e.currentTarget)),
       iconBtn("eye", "Preview the final prompt", (e) => this.openResolved(e.currentTarget)),
       iconBtn("list-checks", "Sort tags into the order this model expects", (e) => this.openSort(e.currentTarget)),
       iconBtn("wand-sparkles", "Improve: expand your idea into a fuller prompt (uses the local Qwen3.5 model)", (e) => this.improve(e.currentTarget)));
@@ -648,25 +652,6 @@ class CreateView {
     load();
   }
 
-  async openRecipes(anchor) {
-    const { items } = await api.get("/api/recipes");
-    const list = h("div", { style: { width: "360px" } }, h("h3", {}, "Recipes restore a whole setup — model, LoRAs, prompt and settings"),
-      items.map((r) => h("div", { class: "row" },
-        h("button", { class: "menu-item grow", type: "button", title: r.request?.positive || "", onclick: () => { closePopover(); this.applyLoad({ request: r.request }); toast(`Loaded “${r.name}”`, "success"); } },
-          icon("book-open"), r.name, h("span", { class: "mi-sub" }, stem(r.request?.model || ""))),
-        iconBtn("trash-2", "Delete recipe", async () => {
-          if (await confirmDialog("Delete recipe?", `“${r.name}” will be removed.`, { confirm: "Delete", danger: true })) { await api.post("/api/recipes/delete", { id: r.id }); toast("Recipe deleted", "success"); }
-        }, "small"))),
-      h("div", { class: "menu-sep" }),
-      h("button", { class: "menu-item", type: "button", onclick: async () => {
-        closePopover();
-        const name = await promptDialog("Save as recipe", { label: "Name", placeholder: "e.g. Portrait, soft light" });
-        if (!name) return;
-        try { await api.post("/api/recipes", { name, request: this.request() }); toast("Recipe saved", "success"); } catch (e) { errorToast(e); }
-      } }, icon("save"), "Save current setup as a recipe"));
-    popover(anchor, list);
-  }
-
   async openResolved(anchor) {
     try {
       const r = await api.post("/api/prompt/preview", { request: this.request() });
@@ -900,7 +885,7 @@ class CreateView {
       const m = this.opts.models.find((x) => x.name === this.s.model);
       if (m) { this.s.arch = m.arch; this.s.model_kind = m.kind; api.get("/api/profiles?" + qs({ model: m.name, arch: m.arch })).then((p) => { this.profile = p; this.renderControls(); }).catch(() => {}); }
       else if (this.s.model) toast(`Model “${stem(this.s.model)}” isn't installed.`, "warn");
-      toast("Settings loaded", "success");
+      if (!patch.quiet) toast("Settings loaded", "success");
     }
     if (patch.source) {
       Object.assign(this.s, { source_image: patch.source.name, source_preview: patch.source.preview, source_w: patch.source.width, source_h: patch.source.height });
