@@ -85,6 +85,8 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 - **Compare grid**: tries several values of CFG, steps, sampler, LoRA strength and more side by side, all with the same seed.
 - **Generate** with **Ctrl+Enter**. **Esc** stops the current image. The gilt frame around the canvas fills as the image renders. Results collect in the strip below, and each one offers *Reuse settings*, *Vary*, *Image to image*, *Upscale*, *Image to video*, *Image to prompt*, *Krita* and *Lock seed*.
 
+**Prompts from other programs**: a prompt-writing app on your PC can send a prompt straight into Create's (or Video's) prompt box, so you can check it before generating. See [Sending a prompt to Atelier](#sending-a-prompt-to-atelier).
+
 Every image Atelier makes carries its full settings inside the PNG. *Reuse settings* also reads images made in ComfyUI and A1111-style tools.
 
 ## Video
@@ -185,6 +187,50 @@ Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is 
 | Videos | `<ComfyUI>\output\atelier\video\<date>\` |
 | Files replaced by updates (backups) | `data\updates\` |
 | Model info and previews | next to each model, as `<name>.civitai.info` and `<name>.preview.jpg` |
+
+## Sending a prompt to Atelier
+
+Another program on the same PC can put a prompt into Atelier for you to review. It lands in the prompt box with your other settings untouched; nothing is generated until you press Generate.
+
+```
+POST http://127.0.0.1:8190/api/prompt/send
+X-Atelier: 1
+Content-Type: application/json
+
+{"positive": "1girl, umbrella, rain, night city", "negative": "lowres, bad hands", "from": "PromptSmith"}
+```
+
+| Field | Meaning |
+|---|---|
+| `positive` (or `prompt`) | The prompt. Required unless `negative` is given. |
+| `negative` | The negative prompt. Leave it out to keep the current one. |
+| `target` | `create` (default), `t2v` (Text to video) or `i2v` (Image to video). |
+| `append` | `true` adds to what's already there instead of replacing it. |
+| `from` | Your app's name, shown in the "Prompt received" message. |
+| `open` | If no Atelier window is open, it opens one and the prompt waits there (default `true`). `false` just leaves the prompt waiting for the next time a window opens (for up to 10 minutes). |
+
+The reply is `{"ok": true, "delivered": "window"}` (shown in an open window), `"opening"` or `"waiting"`. A wrong field gives a 400 with an `error` message. The `X-Atelier: 1` header is required: Atelier refuses requests without it, which keeps websites from sending prompts. Atelier only listens on your own PC, on the port set in Settings (8190 unless changed).
+
+Python example:
+
+```python
+import json, urllib.request
+req = urllib.request.Request("http://127.0.0.1:8190/api/prompt/send", method="POST",
+    data=json.dumps({"positive": "1girl, umbrella, rain", "from": "PromptSmith"}).encode(),
+    headers={"Content-Type": "application/json", "X-Atelier": "1"})
+print(urllib.request.urlopen(req).read().decode())
+```
+
+C# example:
+
+```csharp
+using var http = new HttpClient();
+http.DefaultRequestHeaders.Add("X-Atelier", "1");
+var body = new StringContent("{\"positive\": \"1girl, umbrella, rain\", \"from\": \"PromptSmith\"}", Encoding.UTF8, "application/json");
+var reply = await http.PostAsync("http://127.0.0.1:8190/api/prompt/send", body);
+```
+
+To generate straight away instead, without review, `POST /api/generate` takes `{"request": {"positive": "...", "negative": "...", "model": "file.safetensors"}, "count": 1}` with the same header; anything left out uses defaults.
 
 ## For developers
 

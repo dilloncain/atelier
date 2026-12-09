@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.2 — 2026-12-08
+
+### New
+- **Prompts from other programs.** A desktop app on your PC can send a prompt into Create's or Video's prompt box with one request (`POST /api/prompt/send`, see *Sending a prompt to Atelier* in the README). It replaces or adds to the prompt, leaves your other settings alone and doesn't generate until you press Generate. If no Atelier window is open, one opens with the prompt waiting. Websites can't use it. Thanks to Sildar's friend for asking.
+
+### Fixed
+- `pyproject.toml` showed an old version number; a test now keeps it in step with the app's version.
+
 ## 1.5.1 — 2026-12-08
 
 ### Fixed
