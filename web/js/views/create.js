@@ -113,6 +113,12 @@ class CreateView {
       else if (this.s.model) {
         const m = this.opts.models.find((x) => x.name === this.s.model);
         if (m) this.profile = await api.get("/api/profiles?" + qs({ model: m.name, arch: m.arch })).catch(() => null);
+        else if (/animegen|wan2[._]?[12]/i.test(this.s.model) && this.opts.models.length) {
+          // A video model was picked before Create learned to hide them: move to an image model
+          const pick = this.opts.models.find((x) => x.arch !== "unknown") || this.opts.models[0];
+          await this.selectModel(pick, { silent: true });
+          toast(`Switched to ${stem(pick.name)}: video models only work on the Video page.`, "info");
+        }
       }
       this.renderControls();
     } catch (e) { errorToast(e, "Couldn't load your models"); }
