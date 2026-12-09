@@ -355,6 +355,31 @@ def register(r: Router, app: "App") -> None:
     collection_routes(r, "/api/prompt/snippets", app.snippets, validate=validate_snippet)
     collection_routes(r, "/api/recipes", app.recipes, validate=_validate_recipe)
 
+    # -- prompts from other programs ---------------------------------------------
+    @r.post("/api/prompt/send")
+    def prompt_send(req: Request):
+        """Put a prompt into Create (or Video) for the person to review, from another program on this PC."""
+        body = req.json_object()
+        item = _inbox_item(body)
+        if app.bus.subscriber_count > 0:
+            app.bus.publish("prompt_inbox", item)
+            return {"ok": True, "delivered": "window"}
+        app.prompt_inbox = item                       # picked up when a window opens
+        if body.get("open", True) is not False:
+            try:
+                app.open_ui()
+            except Exception:  # noqa: BLE001 - no browser to open is not the caller's problem
+                pass
+            return {"ok": True, "delivered": "opening"}
+        return {"ok": True, "delivered": "waiting"}
+
+    @r.get("/api/prompt/inbox")
+    def prompt_inbox(_req: Request):
+        item, app.prompt_inbox = getattr(app, "prompt_inbox", None), None
+        if item and time.time() - item["received"] > 600:
+            item = None                               # don't surprise anyone with a prompt from long ago
+        return {"item": item}
+
     @r.post("/api/recipes/import")
     def import_profiles(req: Request):
         raw = req.json_object().get("items")
@@ -498,6 +523,22 @@ def _validate_style(item: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Give the style a name")
     return {**item, "name": name[:60], "positive": str(item.get("positive") or ""),
             "negative": str(item.get("negative") or "")}
+
+
+def _inbox_item(body: dict[str, Any]) -> dict[str, Any]:
+    positive = body.get("positive", body.get("prompt"))
+    negative = body.get("negative")
+    if positive is not None and not isinstance(positive, str) or negative is not None and not isinstance(negative, str):
+        raise ApiError(400, "positive and negative must be text")
+    if not (positive or "").strip() and not (negative or "").strip():
+        raise ApiError(400, "Send a prompt: {\"positive\": \"...\"}")
+    target = str(body.get("target") or "create")
+    if target not in ("create", "t2v", "i2v"):
+        raise ApiError(400, "target must be create, t2v or i2v")
+    source = re.sub(r"[^\w .,'()+-]", "", str(body.get("from") or ""))[:60].strip()
+    return {"positive": positive[:20000] if positive is not None else None,
+            "negative": negative[:20000] if negative is not None else None,
+            "append": body.get("append") is True, "target": target, "from": source, "received": time.time()}
 
 
 def _validate_recipe(item: dict[str, Any]) -> dict[str, Any]:
