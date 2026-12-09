@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, winutil
+from .addons import Addons
 from .closewatch import CloseWatcher
 from .comfy.client import ComfyClient
 from .comfy.doctor import Doctor
@@ -76,6 +77,7 @@ class App:
         self.describer = Describer(self)
         self.updater = Updater(self)
         self.video = VideoStudio(self)
+        self.addons = Addons(self)
         self.krita = KritaService(self)
         self.stop_comfy_on_exit = False
         self.prompt_inbox: dict | None = None    # a prompt sent by another program while no window was open
