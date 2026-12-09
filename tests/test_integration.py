@@ -9,6 +9,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from tests.helpers import Env, write_safetensors
 
@@ -565,6 +566,154 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(code, 200, res)
         self.assertFalse((m / "diffusion_models" / FILES["anime_high"].name).exists())
         self.assertFalse(self.env.get("/api/video/status")[1]["models"]["wan22_14b_anime"]["modes"]["i2v"]["ready"])
+
+
+class VideoOptionsTest(unittest.TestCase):
+    """Your own Wan models, sampling settings, per-part LoRA strength, end frame and smoother motion."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.env = Env()
+        cls.env.wait_online()
+        m = cls.env.comfy_root / "models"
+        from atelier.video import FILES
+        for k in ("umt5", "vae21", "vae22", "rife"):
+            f = FILES[k]
+            (m / f.kind).mkdir(parents=True, exist_ok=True)
+            write_safetensors(m / f.kind / f.name, {"x": ("F16", [1])})
+
+        def wan(name, ch):
+            write_safetensors(m / "diffusion_models" / name, {"patch_embedding.weight": ("BF16", [64, ch, 1, 2, 2]),
+                                                              "blocks.0.cross_attn.k.weight": ("BF16", [64, 64])})
+        (m / "diffusion_models").mkdir(parents=True, exist_ok=True)
+        wan("myMerge_i2v_HIGH.safetensors", 36)
+        wan("myMerge_i2v_LOW.safetensors", 36)
+        wan("myMerge_t2v_high.safetensors", 16)
+        wan("tiny5b.safetensors", 48)
+        cls.env.post("/api/models/refresh", {})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.env.close()
+
+    def test_status_lists_your_wan_models(self):
+        _, st = self.env.get("/api/video/status")
+        got = {x["file"]: (x["variant"], x["expert"]) for x in st["custom"]["models"]}
+        self.assertEqual(got["myMerge_i2v_HIGH.safetensors"], ("i2v", "high"))
+        self.assertEqual(got["tiny5b.safetensors"], ("ti2v", "both"))
+        self.assertTrue(st["interp"]["ready"])
+        self.assertTrue(st["models"]["custom"]["modes"]["t2v"]["ready"])
+        _, opts = self.env.get("/api/models/options")
+        self.assertFalse([x for x in opts["models"] if "myMerge" in x["name"] or "tiny5b" in x["name"]])
+
+    def test_custom_14b_graph_with_every_option(self):
+        from atelier.video import FILES, build, normalize
+        req = normalize({"mode": "i2v", "model": "custom", "positive": "she turns", "image": "a.png", "end_image": "b.png",
+                         "custom": {"high": "myMerge_i2v_HIGH.safetensors", "low": "myMerge_i2v_LOW.safetensors"},
+                         "steps": 10, "split": 3, "sampler": "dpmpp_2m", "scheduler": "beta", "fast": False, "interp": 2,
+                         "loras": [{"name": "style_high.safetensors", "expert": "both", "strength": 0.9, "strength_low": 0.4}]})
+        self.env.app.video.resolve_custom(req)
+        g, stages = build(req, 7, "p")
+        by = {}
+        for n in g.values():
+            by.setdefault(n["class_type"], []).append(n["inputs"])
+        self.assertEqual(sorted(x["unet_name"] for x in by["UNETLoader"]),
+                         ["myMerge_i2v_HIGH.safetensors", "myMerge_i2v_LOW.safetensors"])
+        self.assertIn("WanFirstLastFrameToVideo", by)
+        ks = by["KSamplerAdvanced"]
+        self.assertEqual([(k["start_at_step"], k["end_at_step"]) for k in ks], [(0, 3), (3, 10000)])
+        self.assertTrue(all(k["sampler_name"] == "dpmpp_2m" and k["scheduler"] == "beta" for k in ks))
+        self.assertEqual(sorted(x["strength_model"] for x in by["LoraLoaderModelOnly"]), [0.4, 0.9])
+        self.assertEqual(by["FrameInterpolate"][0]["multiplier"], 2)
+        self.assertEqual(by["FrameInterpolationModelLoader"][0]["model_name"], FILES["rife"].name)
+        self.assertEqual(by["CreateVideo"][0]["fps"], 32.0)
+        self.assertEqual(by["CLIPLoader"][0]["clip_name"], FILES["umt5"].name)
+        self.assertEqual(by["VAELoader"][0]["vae_name"], FILES["vae21"].name)
+        self.assertIn("Smoothing motion", [st.label for st in stages])
+
+    def test_custom_5b_and_mistakes(self):
+        from atelier.video import FILES, VideoError, build, normalize
+        req = normalize({"mode": "t2v", "model": "custom", "positive": "x", "custom": {"high": "tiny5b.safetensors"}})
+        self.env.app.video.resolve_custom(req)
+        g, _ = build(req, 1, "p")
+        types = [n["class_type"] for n in g.values()]
+        self.assertIn("Wan22ImageToVideoLatent", types)
+        self.assertEqual(types.count("UNETLoader"), 1)
+        self.assertIn(FILES["vae22"].name, [n["inputs"].get("vae_name") for n in g.values()])
+        pair = {"high": "myMerge_i2v_HIGH.safetensors", "low": "myMerge_i2v_LOW.safetensors"}
+        bad = [({"mode": "t2v", "custom": pair}, "other tab"),
+               ({"mode": "i2v", "image": "a.png", "custom": {"high": "myMerge_i2v_HIGH.safetensors"}}, "low-noise"),
+               ({"mode": "t2v", "custom": {"high": "gone.safetensors", "low": "x"}}, "isn't in your Library"),
+               ({"mode": "i2v", "image": "a.png", "custom": {**pair, "te": "nope.safetensors"}}, "nope")]
+        for body, words in bad:
+            req = normalize({"model": "custom", "positive": "x", **body})
+            with self.assertRaises(VideoError) as cm:
+                self.env.app.video.resolve_custom(req)
+            self.assertIn(words, str(cm.exception), body)
+        code, res = self.env.post("/api/video/generate", {"mode": "t2v", "model": "custom", "positive": "x",
+                                                          "custom": {"high": "tiny5b.safetensors"},
+                                                          "sampler": "not_a_sampler"})
+        self.assertEqual(code, 400)
+        self.assertIn("no sampler", res["error"])
+
+
+class GGUFTest(unittest.TestCase):
+    def test_gguf_models_use_the_addon_loader_and_ask_for_it(self):
+        from atelier.video import FILES, VideoRequest, build, uses_gguf
+        req = VideoRequest(mode="i2v", model="wan22_14b_small", positive="x", image="a.png")
+        self.assertTrue(uses_gguf(req))
+        g, _ = build(req, 1, "p")
+        loaders = [n for n in g.values() if n["class_type"] == "UnetLoaderGGUF"]
+        self.assertEqual(sorted(n["inputs"]["unet_name"] for n in loaders),
+                         sorted([FILES["i2v_q4_high"].name, FILES["i2v_q4_low"].name]))
+        custom = VideoRequest(mode="t2v", model="custom", positive="x",
+                              custom={"high": "a.safetensors", "low": "b.safetensors", "te": "umt5-Q5_K_M.gguf", "family": "14b"})
+        g, _ = build(custom, 1, "p")
+        self.assertIn("CLIPLoaderGGUF", [n["class_type"] for n in g.values()])
+        env = Env()
+        try:
+            env.wait_online()
+            m = env.comfy_root / "models"
+            for k in ("i2v_q4_high", "i2v_q4_low", "vae21", "umt5"):
+                f = FILES[k]
+                (m / f.kind).mkdir(parents=True, exist_ok=True)
+                (m / f.kind / f.name).write_bytes(b"GGUF" + b"\0" * 64 if f.name.endswith(".gguf") else b"")
+                if not f.name.endswith(".gguf"):
+                    write_safetensors(m / f.kind / f.name, {"x": ("F16", [1])})
+            env.post("/api/models/refresh", {})
+            _, st = env.get("/api/video/status")
+            self.assertEqual(st["models"]["wan22_14b_small"]["requires"], "gguf")
+            self.assertFalse(st["gguf"]["installed"])
+            names = {x["file"]: x["variant"] for x in st["custom"]["models"]}
+            self.assertEqual(names.get(FILES["i2v_q4_high"].name), "i2v")      # GGUF Wan files are offered too
+            code, res = env.post("/api/video/generate", {"mode": "i2v", "model": "wan22_14b_small", "positive": "x",
+                                                         "image": "a.png", "fast": False})
+            self.assertEqual((code, res.get("code")), (400, "gguf"), res)
+            self.assertIn("install GGUF support", res["error"])
+        finally:
+            env.close()
+
+    def test_addon_zip_extraction_is_safe(self):
+        import io as _io
+        import tempfile
+        import zipfile
+
+        from atelier.addons import AddonError, extract_top_folder
+
+        def make(files):
+            buf = _io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                for name, data in files.items():
+                    zf.writestr(name, data)
+            return buf.getvalue()
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "ComfyUI-GGUF"
+            extract_top_folder(make({"ComfyUI-GGUF-main/nodes.py": "x", "ComfyUI-GGUF-main/tools/a.py": "y"}), dest,
+                               required="nodes.py")
+            self.assertTrue((dest / "tools" / "a.py").is_file())
+            for bad in ({"a/nodes.py": "x", "b/x.py": "y"}, {"a/x.py": "x"}, {"a/nodes.py": "x", "a/../../evil.py": "y"}):
+                with self.assertRaises(AddonError):
+                    extract_top_folder(make(bad), Path(d) / f"t{len(str(bad))}", required="nodes.py")
 
 
 class EnhanceTest(unittest.TestCase):

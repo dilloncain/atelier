@@ -163,7 +163,12 @@ class InspectTests(TempDirTest):
                               "blocks.0.cross_attn.k.weight": ("BF16", [5120, 5120]),
                               "head.modulation": ("BF16", [1, 2, 5120])})
         info = inspect_file(p, "diffusion_models")
-        self.assertEqual((info.role, info.arch), ("diffusion", "wan"))
+        self.assertEqual((info.role, info.arch, info.variant), ("diffusion", "wan", "i2v"))
+        for ch, variant in ((16, "t2v"), (48, "ti2v")):
+            q = self.tmp / f"w{ch}.safetensors"
+            write_safetensors(q, {"patch_embedding.weight": ("BF16", [3072, ch, 1, 2, 2]),
+                                  "blocks.0.cross_attn.k.weight": ("BF16", [3072, 3072])})
+            self.assertEqual(inspect_file(q, "diffusion_models").variant, variant)
 
     def test_lora_wan_and_qwen_image(self):
         p = self.tmp / "w.safetensors"
