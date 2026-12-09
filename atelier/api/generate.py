@@ -355,6 +355,24 @@ def register(r: Router, app: "App") -> None:
     collection_routes(r, "/api/prompt/snippets", app.snippets, validate=validate_snippet)
     collection_routes(r, "/api/recipes", app.recipes, validate=_validate_recipe)
 
+    @r.post("/api/recipes/import")
+    def import_profiles(req: Request):
+        raw = req.json_object().get("items")
+        if not isinstance(raw, list) or not raw:
+            raise ApiError(400, "That file has no profiles in it.")
+        added = []
+        for item in raw[:200]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                clean = _validate_recipe({k: v for k, v in item.items() if k != "id"})
+            except ValueError:
+                continue
+            added.append(app.recipes.upsert(clean))
+        if not added:
+            raise ApiError(400, "None of the profiles in that file could be read.")
+        return {"ok": True, "added": len(added), "items": added}
+
     @r.get("/api/prompt/history")
     def history(req: Request):
         q = (req.q("q") or "").lower().strip()
@@ -483,12 +501,15 @@ def _validate_style(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_recipe(item: dict[str, Any]) -> dict[str, Any]:
+    """A profile (called a recipe before 1.5): a named set of Create or Video settings."""
     name = str(item.get("name") or "").strip()
     if not name:
-        raise ValueError("Give the recipe a name")
+        raise ValueError("Give the profile a name")
     if not isinstance(item.get("request"), dict):
-        raise ValueError("A recipe needs generation settings")
-    return {**item, "name": name[:80]}
+        raise ValueError("A profile needs settings")
+    kind = item.get("kind") if item.get("kind") in ("image", "video") else "image"
+    keep = {k: item[k] for k in ("id", "request") if k in item}
+    return {**keep, "name": name[:80], "kind": kind, "include_prompt": item.get("include_prompt", True) is not False}
 
 
 def _wildcard_path(app: "App", name: str) -> Path:
