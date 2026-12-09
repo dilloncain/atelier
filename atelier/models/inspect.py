@@ -19,7 +19,7 @@ MAX_HEADER = 100 * 1024 * 1024
 PICKLE_EXTS = {".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl"}
 
 # Bump when detection changes, so cached results are inspected again.
-INSPECT_VERSION = 3
+INSPECT_VERSION = 4
 
 ARCH_LABELS = {
     "sdxl": "SDXL",
@@ -56,6 +56,7 @@ class ModelInfo:
     trigger_phrase: str | None = None
     tensor_count: int = 0
     error: str | None = None
+    variant: str | None = None             # Wan video models: t2v | i2v | ti2v (the 5B, both)
 
     def public(self) -> dict[str, Any]:
         data = asdict(self)
@@ -93,6 +94,10 @@ def inspect_file(path: Path, kind_hint: str = "") -> ModelInfo:
     elif ext == ".gguf":
         info.format = "gguf"
         info.arch = _arch_from_name(path.name)
+        n = path.name.lower()
+        if "wan" in n and kind_hint == "diffusion_models":   # GGUF headers differ; Wan files say what they are
+            info.arch, info.role = "wan", "diffusion"
+            info.variant = "ti2v" if ("ti2v" in n or "5b" in n) else "i2v" if "i2v" in n else "t2v" if "t2v" in n else None
     elif ext in PICKLE_EXTS:
         info.format = "pickle"
         if kind_hint == "upscale_models":
@@ -107,6 +112,7 @@ def _role_from_kind(kind: str) -> str:
         "text_encoders": "text_encoder", "upscale_models": "upscaler", "embeddings": "embedding",
         "controlnet": "controlnet", "clip_vision": "clip_vision", "ipadapter": "ipadapter",
         "inpaint": "inpaint", "vae_approx": "preview_decoder", "model_patches": "model_patch",
+        "frame_interpolation": "frame_interpolation",
     }.get(kind, "other")
 
 
@@ -165,7 +171,7 @@ def _analyse(info: ModelInfo, tensors: dict[str, Any], meta: dict[str, str], kin
             return
 
     if kind_hint in ("upscale_models", "embeddings", "controlnet", "clip_vision", "ipadapter", "inpaint",
-                     "vae_approx", "model_patches", "taggers", "hypernetworks"):
+                     "vae_approx", "model_patches", "taggers", "hypernetworks", "frame_interpolation"):
         info.role = _role_from_kind(kind_hint)   # architecture detection doesn't apply to these
         return
 
@@ -218,6 +224,9 @@ def _analyse(info: ModelInfo, tensors: dict[str, Any], meta: dict[str, str], kin
         return
     if (prefix + "patch_embedding.weight") in keyset and (prefix + "blocks.0.cross_attn.k.weight") in keyset:
         info.arch = "wan"                     # Wan 2.x video model: used by the Video page, not Create
+        pe = _shape(tensors, prefix + "patch_embedding.weight") or []
+        # Input channels: 16 latent (text to video), +20 for the start image (image to video), 48 for the 5B's VAE
+        info.variant = {16: "t2v", 36: "i2v", 48: "ti2v"}.get(pe[1] if len(pe) > 1 else 0)
         return
     if (prefix + "input_blocks.0.0.weight") in keyset:
         info.arch = "sdxl" if (prefix + "label_emb.0.0.weight") in keyset else "sd15"

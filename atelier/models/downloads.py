@@ -414,9 +414,15 @@ class DownloadManager:
         part.replace(final)
         self.hashes.put(final, sha)
         note = None
-        if job.kind == "checkpoints" and final.suffix.lower() in (".safetensors", ".sft"):
+        if job.kind == "checkpoints" and final.suffix.lower() == ".gguf" and "wan" in final.name.lower():
+            final = self.library.move_kind(final, "diffusion_models")       # Wan GGUF models from Civitai
+            note = "Moved to diffusion_models — it's a Wan video model for the Video page"
+        elif job.kind == "checkpoints" and final.suffix.lower() in (".safetensors", ".sft"):
             info = inspect_file(final, "checkpoints")
-            if info.role == "diffusion" or (info.arch in ("zimage", "flux", "lumina2", "qwen_image")
+            if info.arch == "wan":
+                final = self.library.move_kind(final, "diffusion_models")
+                note = "Moved to diffusion_models — it's a Wan video model for the Video page"
+            elif info.role == "diffusion" or (info.arch in ("zimage", "flux", "lumina2", "qwen_image")
                                             and info.role != "checkpoint"):
                 final = self.library.move_kind(final, "diffusion_models")
                 note = "Moved to diffusion_models — it's a diffusion-model-only file, not a full checkpoint"

@@ -27,6 +27,8 @@ def groups(app: "App") -> list[dict[str, Any]]:
 
     raw: list[tuple[str, str, str, list[tuple[str, str, int]]]] = []   # (id, label, area, [(kind, file, size)])
     for key, m in MODELS.items():
+        if m.get("custom"):
+            continue                       # your own models aren't Atelier's downloads
         seen: dict[tuple[str, ...], list[str]] = {}
         for mode, needs in m["needs"].items():
             files = tuple(needs + m["fast"].get(mode, []))
@@ -35,6 +37,8 @@ def groups(app: "App") -> list[dict[str, Any]]:
             label = f"{m['label']}: {' and '.join(MODE_LABELS[x] for x in modes)}"
             raw.append((f"video:{key}:{'+'.join(modes)}", label, "video",
                         [(FILES[k].kind, FILES[k].name, FILES[k].size) for k in files]))
+    raw.append(("video:interp", "Video: smoother motion (frame interpolation)", "video",
+                [(FILES["rife"].kind, FILES["rife"].name, FILES["rife"].size)]))
     raw.append(("describe:vlm", "Image to prompt and Improve prompt (Qwen3.5)", "describe",
                 [("text_encoders", v["file"], v["size"]) for v in VLM_DOWNLOADS]))
     from ..krita import KIND_FOLDERS, REQUIREMENTS

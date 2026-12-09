@@ -43,6 +43,7 @@ KINDS: dict[str, dict[str, Any]] = {
     "vae_approx": {"label": "Preview decoders", "dirs": ["vae_approx"]},
     "hypernetworks": {"label": "Hypernetworks", "dirs": ["hypernetworks"]},
     "taggers": {"label": "Image taggers", "dirs": ["taggers"]},
+    "frame_interpolation": {"label": "Frame interpolation", "dirs": ["frame_interpolation"]},
 }
 MODEL_EXTS = {".safetensors", ".sft", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl", ".gguf"}
 PREVIEW_EXTS = (".preview.png", ".preview.jpg", ".preview.jpeg", ".preview.webp", ".png", ".jpg", ".jpeg", ".webp")
