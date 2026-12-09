@@ -715,3 +715,12 @@ class IdleUnloaderTests(unittest.TestCase):
         self.assertFalse(u.tick())
         self.assertEqual(len(freed), 1)
         self.assertIn("Freed VRAM", toasts[0]["message"])
+
+
+class VersionTests(unittest.TestCase):
+    def test_pyproject_matches_package_version(self):
+        import re as _re
+
+        import atelier
+        text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertEqual(_re.search(r'^version = "([^"]+)"', text, _re.M).group(1), atelier.__version__)

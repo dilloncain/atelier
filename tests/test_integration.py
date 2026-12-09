@@ -258,6 +258,33 @@ class IntegrationTest(unittest.TestCase):
         st, recipes = self.env.get("/api/recipes")
         self.assertEqual(recipes["items"], [])            # new installs start without profiles
 
+    def test_prompt_from_another_program(self):
+        # No window open: the prompt waits in the inbox (open=False so the test doesn't launch a browser)
+        code, r = self.env.post("/api/prompt/send", {"positive": "1girl, rain", "negative": "lowres",
+                                                     "from": "PromptSmith<script>", "open": False})
+        self.assertEqual((code, r["delivered"]), (200, "waiting"))
+        _, box = self.env.get("/api/prompt/inbox")
+        got = box["item"]
+        self.assertEqual((got["positive"], got["negative"], got["target"]), ("1girl, rain", "lowres", "create"))
+        self.assertEqual(box["item"]["from"], "PromptSmithscript")
+        self.assertIsNone(self.env.get("/api/prompt/inbox")[1]["item"])       # taken once
+        # A window is listening: it's pushed straight to it as a live event
+        sub = self.env.app.bus.subscribe()
+        try:
+            code, r = self.env.post("/api/prompt/send", {"prompt": "a fox", "target": "t2v", "append": True})
+            self.assertEqual(r["delivered"], "window")
+            ev = sub.get(timeout=2)
+            while ev and ev[0] != "prompt_inbox":
+                ev = sub.get(timeout=2)
+            self.assertEqual((ev[1]["positive"], ev[1]["target"], ev[1]["append"]), ("a fox", "t2v", True))
+        finally:
+            self.env.app.bus.unsubscribe(sub)
+        for bad in ({}, {"positive": "  "}, {"positive": 5}, {"positive": "x", "target": "nope"}):
+            self.assertEqual(self.env.post("/api/prompt/send", {**bad, "open": False})[0], 400, bad)
+        # Other websites can't do it: requests without the X-Atelier header are refused
+        code, _ = self.env.request("POST", "/api/prompt/send", {"positive": "x"}, headers={"X-Atelier": ""})
+        self.assertEqual(code, 403)
+
     def test_profiles_save_import_and_validate(self):
         code, p = self.env.post("/api/recipes", {"name": " Anime fast ", "kind": "video", "include_prompt": False,
                                                  "request": {"model": "wan22_14b", "fast": True}, "junk": 1})
