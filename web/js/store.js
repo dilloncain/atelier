@@ -49,7 +49,7 @@ export function connect() {
     downloads_cleared: () => { for (const [k, v] of store.downloads) if (["done", "duplicate", "error", "cancelled"].includes(v.state)) store.downloads.delete(k); },
   };
   const kinds = ["hello", "comfy", "supervisor", "queue", "stats", "job", "job_outputs", "preview", "download",
-                 "download_removed", "downloads_cleared", "models_changed", "hash", "hash_done", "toast", "settings",
+                 "download_removed", "downloads_cleared", "models_changed", "addons", "hash", "hash_done", "toast", "settings",
                  "gallery_removed", "describe", "video_done", "update", "prompt_inbox"];
   for (const k of kinds) {
     source.addEventListener(k, (ev) => {
