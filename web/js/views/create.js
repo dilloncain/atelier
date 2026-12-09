@@ -157,7 +157,7 @@ class CreateView {
     const modes = [["txt2img", "Text to image"], ["img2img", "Image to image"], ["upscale", "Upscale"]];
     return h("div", { class: "block" },
       h("div", { class: "seg", role: "group", "aria-label": "Mode", style: { width: "100%", display: "flex" } },
-        modes.map(([m, label]) => h("button", { type: "button", style: { flex: 1 }, "aria-pressed": String(this.s.mode === m),
+        modes.map(([m, label]) => h("button", { type: "button", style: { flex: "1 1 auto" }, "aria-pressed": String(this.s.mode === m),
           onclick: () => this.set("mode", m, { rerender: true }) }, label))));
   }
 

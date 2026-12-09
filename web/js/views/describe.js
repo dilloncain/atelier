@@ -26,7 +26,7 @@ class DescribeView {
     try { const s = await api.get("/api/ui-state"); if (s.describe) Object.assign(this.o, s.describe); } catch { /* first run */ }
     this.left = h("section", { class: "panel panel-pad", style: { display: "grid", gap: "16px", alignContent: "start" } });
     this.right = h("section", { style: { display: "grid", gap: "16px", alignContent: "start", minWidth: 0 } });
-    append(this.root, h("div", { class: "page", style: { maxWidth: "1320px" } },
+    append(this.root, h("div", { class: "page wide" },
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Image to prompt"),
         h("p", {}, "Read a prompt back out of any picture, as Danbooru tags, a written description, or both."))),
       h("div", { class: "describe-grid" }, this.left, this.right)));

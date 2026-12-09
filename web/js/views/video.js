@@ -42,7 +42,7 @@ class VideoView {
     this.left = h("section", { class: "panel panel-pad", style: { display: "grid", gap: "16px", alignContent: "start" } });
     this.right = h("section", { style: { display: "grid", gap: "16px", alignContent: "start", minWidth: 0 } });
     const t2v = this.mode === "t2v";
-    append(this.root, h("div", { class: "page", style: { maxWidth: "1400px" } },
+    append(this.root, h("div", { class: "page wide" },
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, t2v ? "Text to video" : "Image to video"),
         h("p", {}, t2v ? "Describe a shot and Wan 2.2 films it: a few seconds of video, made on your GPU."
           : "Bring a still image to life. Describe the motion and the camera, and Wan 2.2 animates it.")),
@@ -406,8 +406,8 @@ class VideoView {
           h("strong", {}, j.state === "queued" ? "Waiting in the queue" : (j.stage_label || "Starting…")),
           h("span", { class: "num muted" }, j.state === "running" ? `${pct}%${j.eta ? ` · about ${fmtEta(j.eta)} left` : ""}` : "")),
         h("div", { class: `bar ${j.state === "queued" ? "indet" : ""}` }, h("i", { style: { width: `${pct}%` } })),
-        h("div", { class: "row", style: { justifyContent: "space-between" } },
-          h("span", { class: "faint", style: { fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, j.summary?.positive || ""),
+        h("div", { class: "row", style: { justifyContent: "space-between", minWidth: 0 } },
+          h("span", { class: "faint", title: j.summary?.positive || "", style: { fontSize: "12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 } }, j.summary?.positive || ""),
           btn("Stop", () => api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`).catch(errorToast), { cls: "small ghost", ico: "square" }))));
     }
   }

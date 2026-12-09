@@ -56,7 +56,7 @@ class SettingsView {
 
   async init() {
     this.body = h("div", { class: "settings-grid" });
-    append(this.root, h("div", { class: "page" },
+    append(this.root, h("div", { class: "page narrow" },
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Settings"), h("p", {}, "Changes save as you make them."))), this.body));
     try { this.data = await api.get("/api/settings"); this.render(); } catch (e) { errorToast(e); }
     this.offs.push(on("update", (u) => { if (!u.restarting && !u.installing) this.renderUpdate(); }));

@@ -16,7 +16,7 @@ class SystemView {
     this.doctorEl = h("div", { class: "checklist" }, h("div", { class: "check-row" }, h("span"), h("span", { class: "muted" }, "Running checks…"), h("span")));
     this.logEl = h("pre", { class: "log", tabindex: "0", "aria-label": "ComfyUI log" });
     this.logEl.addEventListener("scroll", () => { const e = this.logEl; this.follow = e.scrollTop + e.clientHeight >= e.scrollHeight - 30; });
-    append(this.root, h("div", { class: "page", style: { maxWidth: "1400px" } },
+    append(this.root, h("div", { class: "page wide" },
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "System"), h("p", {}, "ComfyUI's process, a health check of your install, and the live log.")),
         h("div", { class: "actions" },
           btn("Desktop shortcut", () => api.post("/api/system/shortcut").then((r) => toast(r.message, "success")).catch(errorToast), { ico: "monitor" }),

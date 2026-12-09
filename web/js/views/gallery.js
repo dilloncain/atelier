@@ -21,7 +21,7 @@ class GalleryView {
     this.grid = h("div", { class: "gal-grid" });
     this.sentinel = h("div", { class: "sentinel" });
     this.countEl = h("p", {});
-    append(this.root, h("div", { class: "page", style: { maxWidth: "1600px" } },
+    append(this.root, h("div", { class: "page wide" },
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Gallery"), this.countEl),
         h("div", { class: "actions" }, btn("Open output folder", () => api.post("/api/system/open", { target: "output" }).catch(errorToast), { ico: "folder-open" }))),
       this.toolbar, this.grid, this.sentinel));

@@ -13,7 +13,7 @@ class KritaView {
 
   async init() {
     this.body = h("div", {}, h("p", { class: "muted" }, "Checking Krita…"));
-    append(this.root, h("div", { class: "page", style: { maxWidth: "980px" } },
+    append(this.root, h("div", { class: "page narrow", style: { maxWidth: "980px" } },
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Krita"), h("p", {}, "Paint, inpaint and refine with the Krita AI Diffusion plugin, using the same ComfyUI and models as Atelier. Atelier keeps the two in step.")),
         h("div", { class: "actions" }, this.launchBtn = btn("Open Krita", () => this.launch(), { cls: "primary", ico: "brush" }))),
