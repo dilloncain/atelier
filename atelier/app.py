@@ -20,6 +20,7 @@ from .describe import Describer
 from .events import EventBus
 from .gallery import Gallery
 from .httpd import AtelierServer, SecurityPolicy, StaticFiles
+from .idleunload import IdleUnloader
 from .krita import KritaService, pykrita_dirs
 from .locate import extra_dirs
 from .models.civitai import CivitaiClient
@@ -29,7 +30,7 @@ from .models.huggingface import HuggingFaceClient
 from .models.library import ModelLibrary
 from .models.profiles import ProfileStore
 from .secrets import SecretStore
-from .stores import CollectionStore, FavoritesStore, builtin_snippets, builtin_styles, migrated_recipes
+from .stores import CollectionStore, FavoritesStore, builtin_snippets, builtin_styles
 from .tags import TagIndex
 from .thumbs import Thumbnailer
 from .updater import Updater
@@ -78,10 +79,11 @@ class App:
         self.krita = KritaService(self)
         self.stop_comfy_on_exit = False
         self.closewatch = CloseWatcher(self)
+        self.idleunload = IdleUnloader(self)
         self.doctor = Doctor(self)
         self.styles = CollectionStore(data / "styles.json", seed=builtin_styles)
         self.snippets = CollectionStore(data / "snippets.json", seed=builtin_snippets)
-        self.recipes = CollectionStore(data / "recipes.json", seed=migrated_recipes)
+        self.recipes = CollectionStore(data / "recipes.json")   # profiles (called recipes before 1.5)
         self.history = CollectionStore(data / "history.json", cap=400)
         self.favorites = FavoritesStore(data / "favorites.json")
         self.tags = TagIndex(self._tag_sources)
@@ -173,6 +175,7 @@ class App:
         self.monitor.start()
         self.updater.start()
         self.closewatch.start()
+        self.idleunload.start()
         threading.Thread(target=self._warm_up, name="warm-up", daemon=True).start()
         if self.settings.current.comfy_autostart and self.supervisor.state == "stopped":
             threading.Thread(target=self._autostart, name="comfy-autostart", daemon=True).start()
@@ -224,7 +227,7 @@ class App:
         log.info("Shutting down")
         for step in (self.monitor.stop, self.downloads.stop, self.hashes.stop, self.hashes.flush,
                      self.gallery.flush, self.thumbs.close, self.describer.close, self.updater.stop,
-                     self.closewatch.stop, self.supervisor.shutdown):
+                     self.closewatch.stop, self.idleunload.stop, self.supervisor.shutdown):
             try:
                 step()
             except Exception:

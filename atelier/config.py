@@ -37,6 +37,7 @@ class Settings:
     port: int = 8190
     open_on_launch: str = "app"         # app | tab | none
     quit_when_closed: bool = False      # quit Atelier (and the ComfyUI it started) when its last window closes
+    notify_done: bool = False           # desktop notification + chime when work finishes while Atelier isn't in front
     # --- Generation ------------------------------------------------------
     preview_method: str = "auto"        # auto | taesd | latent2rgb | none
     output_prefix: str = "atelier/%date:yyyy-MM-dd%/atelier"
@@ -45,6 +46,7 @@ class Settings:
     blur_nsfw: bool = True
     allow_pickle_downloads: bool = False
     max_parallel_downloads: int = 2
+    free_vram_after: int = 15           # minutes with ComfyUI's queue empty before unloading models; 0 = never
     hash_new_models: bool = True
     # --- Krita -----------------------------------------------------------
     krita_exe: str = ""                 # auto-detected when empty
@@ -65,6 +67,7 @@ RANGES: dict[str, tuple[int, int]] = {
     "comfy_port": (1, 65535),
     "port": (1024, 65535),
     "max_parallel_downloads": (1, 4),
+    "free_vram_after": (0, 240),
 }
 #: Settings whose change only takes effect after Atelier restarts.
 RESTART_REQUIRED = {"port"}

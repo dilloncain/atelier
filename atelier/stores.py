@@ -180,27 +180,3 @@ class FavoritesStore:
 
     def _save(self) -> None:
         write_json_atomic(self.path, {"tags": self._tags, "prompts": self._prompts})
-
-
-def migrated_recipes() -> list[dict[str, Any]]:
-    """The prompt presets that shipped with Comfy Companion, kept as recipes."""
-    now = time.time()
-    old = [
-        ("Quality base", "masterpiece, best quality, highly detailed, absurdres",
-         "lowres, worst quality, bad quality, jpeg artifacts, blurry, bad anatomy, bad hands, extra digits, "
-         "watermark, signature, censor"),
-        ("Yoruichi", "1girl, solo, yoruichi_shihoin, bleach, mature female, tall female, long black hair, "
-                     "black ponytail, amber eyes, dark skin, tanned skin, muscular female, large breasts, "
-                     "narrow waist, seductive smile, looking at viewer, parted lips, blush, sweat, glossy skin",
-         "lowres, worst quality, bad quality, censored, bad anatomy, bad hands, child, loli, short hair, "
-         "blonde hair, blue eyes, bright skin"),
-        ("2koma comic", "2koma, comic, multiple views, storyboard, masterpiece, best quality",
-         "lowres, worst quality, bad quality, bad anatomy, watermark"),
-        ("Z-Image example", "anime RPG game style, cute anime girl with fluffy fox ears and a big fox tail, long "
-                            "wavy blonde hair, blue eyes, pink sweater, oversized winter coat, sitting beside a "
-                            "campfire in the wilderness at night",
-         "low quality, bad anatomy, extra digits, missing digits, extra limbs, missing limbs"),
-    ]
-    return [{"id": f"migrated-{n}", "name": name, "request": {"positive": pos, "negative": neg},
-             "note": "Imported from Comfy Companion", "created": now - n}
-            for n, (name, pos, neg) in enumerate(old)]

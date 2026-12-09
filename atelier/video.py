@@ -6,8 +6,8 @@ Two model families, both from Comfy-Org's official repacks on Hugging Face:
 * **Wan 2.2 14B** (A14B): separate text and image models, each a high-noise and a low-noise
   expert (fp8, ~14 GB each), plus optional LightX2V 4-step LoRAs that make a clip take about a
   minute instead of ten. 832x480 at 16 fps by default.
-* **Wan 2.2 14B Anime**: AIdeaLab's AnimeGen I2V (Apache-2.0), a Wan 2.2 image-to-video finetune for
-  Japanese anime motion and line art. Same graph as the 14B, loaded as fp8 to fit in VRAM.
+* **Wan 2.2 14B Anime**: AIdeaLab's AnimeGen T2V and I2V (Apache-2.0), Wan 2.2 finetunes for Japanese
+  anime motion and line art. Same graph as the 14B, loaded as fp8 to fit in VRAM.
 
 Any Wan LoRA from the Library can be added on top, on the high-noise expert, the low-noise expert or both.
 
@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 HF22 = "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/main/split_files"
 HF21 = "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/main/split_files"
 ANIMEGEN = "https://huggingface.co/aidealab/AnimeGen-I2V/resolve/main"
+ANIMEGEN_T2V = "https://huggingface.co/aidealab/AnimeGen-T2V/resolve/main"
 MAX_LORAS = 6
 VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".mov"}
 
@@ -83,6 +84,10 @@ FILES = {
                         f"{ANIMEGEN}/high_noise.safetensors", 28_577_915_912),
     "anime_low": VFile("diffusion_models", "animegen_i2v_A14B_low_noise_bf16.safetensors",
                        f"{ANIMEGEN}/low_noise.safetensors", 28_577_915_912),
+    "anime_t2v_high": VFile("diffusion_models", "animegen_t2v_A14B_high_noise_bf16.safetensors",
+                            f"{ANIMEGEN_T2V}/high_noise.safetensors", 28_577_096_712),
+    "anime_t2v_low": VFile("diffusion_models", "animegen_t2v_A14B_low_noise_bf16.safetensors",
+                           f"{ANIMEGEN_T2V}/low_noise.safetensors", 28_577_096_712),
 }
 
 # Which files each (model, mode) needs; "fast" files are only needed when 4-step mode is on.
@@ -104,11 +109,12 @@ MODELS: dict[str, dict[str, Any]] = {
     },
     "wan22_14b_anime": {
         "label": "Wan 2.2 14B Anime", "short": "Anime 14B",
-        "blurb": "AnimeGen I2V: Wan 2.2 14B retrained for Japanese anime motion and line art. "
-                 "Image to video only. About 66 GB to download.",
-        "needs": {"i2v": ["anime_high", "anime_low", "vae21", "umt5"]},
-        "fast": {"i2v": ["i2v_fast_high", "i2v_fast_low"]},
-        "experts": {"i2v": ("anime_high", "anime_low")},
+        "blurb": "AnimeGen: Wan 2.2 14B retrained for Japanese anime motion and line art. "
+                 "Text and image models download separately (about 66 GB each).",
+        "needs": {"t2v": ["anime_t2v_high", "anime_t2v_low", "vae21", "umt5"],
+                  "i2v": ["anime_high", "anime_low", "vae21", "umt5"]},
+        "fast": {"t2v": ["t2v_fast_high", "t2v_fast_low"], "i2v": ["i2v_fast_high", "i2v_fast_low"]},
+        "experts": {"t2v": ("anime_t2v_high", "anime_t2v_low"), "i2v": ("anime_high", "anime_low")},
         "dtype": "fp8_e4m3fn",              # the files are bf16 (28.6 GB each); fp8 on load fits a 24-32 GB card
         "prompt_prefix": "Japanese anime style, ",
         "negative_prefix": "3d, cg, photo, ",
