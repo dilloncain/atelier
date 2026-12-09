@@ -583,3 +583,21 @@ button.busy svg { animation: spin 1s linear infinite; }
 .model-choice small { font-size: 10.5px; font-weight: 400; color: var(--faint); }
 .am-name { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .am-name small { display: block; color: var(--faint); font-size: 11.5px; }
+
+/* Profiles */
+.profile-bar { display: flex; align-items: center; gap: 6px; }
+.profile-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, .02); color: var(--paper); font: inherit; text-align: left; cursor: pointer; }
+.profile-btn:hover, .profile-btn[aria-expanded="true"] { border-color: var(--gilt); background: rgba(255, 255, 255, .04); }
+.profile-btn > svg:first-child { width: 16px; height: 16px; color: var(--gilt-hi); flex: none; }
+.profile-btn > svg:last-child { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.profile-label { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.2; }
+.profile-label small { font-size: 10.5px; color: var(--faint); }
+.profile-label span { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
+.profile-dot[hidden] { display: none; }
+.menu-item.on { color: var(--gilt-hi); }
+
+/* Video camera moves */
+.camera-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: -6px; }
+.camera-chips > span { font-size: 12px; margin-right: 2px; }
+.camera-chips .chip { font-size: 12px; padding: 2px 8px; }
