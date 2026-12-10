@@ -111,6 +111,22 @@ class VideoView {
   // ------------------------------------------------------------------ left
   renderLeft() {
     if (!this.st) return;
+    // Rebuilding empties the panel for a moment; hold its height and put every scroll position back so clicks don't jump the view.
+    const scrollers = [];
+    for (let el = this.left; el; el = el.parentElement) if (el.scrollTop) scrollers.push([el, el.scrollTop]);
+    const root = document.scrollingElement, rootTop = root ? root.scrollTop : 0;
+    this.left.style.minHeight = this.left.offsetHeight ? `${this.left.offsetHeight}px` : "";
+    const focusLabel = document.activeElement && this.left.contains(document.activeElement)
+      ? document.activeElement.getAttribute("aria-label") : null;
+    try { this.buildLeft(); } finally {
+      this.left.style.minHeight = "";
+      for (const [el, top] of scrollers) el.scrollTop = top;
+      if (root) root.scrollTop = rootTop;
+      if (focusLabel) this.left.querySelector(`[aria-label="${CSS.escape(focusLabel)}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  buildLeft() {
     const o = this.o, m = this.m, ms = this.ms;
     clear(this.left);
     append(this.left, this.profiles.el);
