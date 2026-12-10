@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1 — 2026-12-09
+
+### Fixed
+- **Clicking on the Video page made the view jump up.** Switching Fast mode, a camera move, a model or most other options redrew the settings panel and threw the page back toward the top. The page now stays where you were, and the control you used keeps the keyboard focus. Thanks to Sildar.
+
 ## 1.6.0 — 2026-12-09
 
 ### New
