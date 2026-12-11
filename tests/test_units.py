@@ -827,6 +827,30 @@ class TextureTests(unittest.TestCase):
             self.assertEqual(next_version(d, "body_albedo").name, "body_albedo_v03.png")
             self.assertEqual(next_version(d, "body_albedo_v03").name, "body_albedo_v04.png")   # versions of a version
 
+    def test_lora_arch_from_shapes_not_names(self):
+        from atelier.models.inspect import _lora_arch
+        from atelier.models.library import civitai_arch
+
+        def t(width, blocks=1, prefix="lora_unet_down_blocks_1_attentions_0_transformer_blocks_"):
+            out = {}
+            for b in range(blocks):
+                out[f"{prefix}{b}_attn2_to_k.lora_down.weight"] = {"shape": [16, width]}
+                out[f"{prefix}{b}_attn2_to_k.lora_up.weight"] = {"shape": [640, 16]}
+            return out
+        sd15, sdxl = t(768), t(2048, blocks=2)          # an SDXL slider with diffusers-style names
+        self.assertEqual(_lora_arch(list(sd15), {}, sd15), "sd15")
+        self.assertEqual(_lora_arch(list(sdxl), {}, sdxl), "sdxl")
+        self.assertEqual(_lora_arch(list(t(1024)), {}, t(1024)), "sd2")
+        peft = {"unet.down_blocks.2.attentions.1.transformer_blocks.0.attn2.to_v.lora_A.weight": {"shape": [8, 2048]}}
+        self.assertEqual(_lora_arch(list(peft), {}, peft), "sdxl")
+        nameonly = {"lora_unet_down_blocks_1_attentions_0_proj_in.lora_down.weight": {"shape": [4, 640]}}
+        self.assertEqual(_lora_arch(list(nameonly), {}, nameonly), "unknown")      # no longer guessed as SD 1.5
+        self.assertEqual(_lora_arch(list(sdxl), {"ss_base_model_version": "sd_v1"}, sdxl), "sd15")  # metadata first
+        self.assertEqual(civitai_arch("Illustrious"), "sdxl")
+        self.assertEqual(civitai_arch("SD 1.5"), "sd15")
+        self.assertEqual(civitai_arch("Pony"), "sdxl")
+        self.assertIsNone(civitai_arch("Other"))
+
     def test_next_free_and_unity_note(self):
         from atelier.texture import MAP_PRESETS, next_free, next_free_dir, unity_note
         with tempfile.TemporaryDirectory() as d:
