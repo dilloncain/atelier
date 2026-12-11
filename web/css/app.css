@@ -715,3 +715,21 @@ button.busy svg { animation: spin 1s linear infinite; }
 p.lora-warn { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: var(--step--1); color: #f0bd7a; line-height: 1.35; }
 p.lora-warn svg { width: 14px; height: 14px; flex: none; margin-top: 1px; }
 p.lora-warn[hidden] { display: none; }
+/* Texture: section heads with a reset button, tile size presets */
+.tex-head { margin: 4px 0 -4px; }
+.tex-head h2 { font-size: var(--step-0); }
+.reset-btn { opacity: .55; }
+.reset-btn:hover, .reset-btn:focus-visible { opacity: 1; }
+.reset-btn svg { width: 14px; height: 14px; }
+.tex-adv > summary .reset-btn { margin-left: 4px; }
+.tile-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tile-presets .size-btn { display: grid; gap: 1px; padding: 6px 8px; text-align: center; }
+.tile-presets small { font-size: 11px; color: var(--muted); }
+.tex-tile.picked rect { fill: rgba(210, 166, 74, .10); stroke: var(--gilt-hi); stroke-width: 2; }
+.tex-tile.off rect { fill: transparent; stroke: rgba(162, 157, 148, .4); stroke-dasharray: 6 5; }
+.vid-summary { cursor: pointer; }
+.vid-summary .reset-btn { display: inline-flex; vertical-align: middle; margin-left: 4px; width: 24px; height: 24px; }
+.tile-presets .size-btn { height: auto; min-height: 44px; line-height: 1.25; }
+div.tex-field { display: grid; gap: 5px; font-size: var(--step--1); color: var(--muted); }
+div.tex-field > span { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 18px; }
+div.tex-field > span .icon-btn { width: 22px; height: 22px; margin: -4px 0; }
