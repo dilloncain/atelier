@@ -9,6 +9,7 @@ Z-Image, and recover a LoRA's base model and most-used training tags.
 from __future__ import annotations
 
 import json
+import re
 import struct
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -19,7 +20,7 @@ MAX_HEADER = 100 * 1024 * 1024
 PICKLE_EXTS = {".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl"}
 
 # Bump when detection changes, so cached results are inspected again.
-INSPECT_VERSION = 4
+INSPECT_VERSION = 5
 
 ARCH_LABELS = {
     "sdxl": "SDXL",
@@ -267,9 +268,30 @@ def _lora_arch(keys: list[str], meta: dict[str, str], tensors: dict[str, Any]) -
                 if shape and len(shape) == 2:
                     return "zimage" if shape[1] == 3840 else "lumina2"
         return "zimage"
-    if "lora_te_" in joined or "lora_unet_down_blocks_" in joined:
-        return "sd15"
+    norm = joined.replace(".", "_")
+    if any(t in norm for t in ("down_blocks_", "up_blocks_", "mid_block_", "lora_te_")):
+        # Diffusers-style UNet names are used by SD 1.5, SD 2 *and* newer SDXL trainers (ai-toolkit, LECO
+        # sliders), so the names alone don't tell. The cross-attention input width does: 768 / 1024 / 2048.
+        width = _cross_attn_width(keys, tensors)
+        if width:
+            return {768: "sd15", 1024: "sd2", 2048: "sdxl"}.get(width, "unknown")
+        if re.search(r"transformer_blocks_[1-9]", norm):      # SD 1.x / 2.x have one transformer block per stage
+            return "sdxl"
+        if "lora_te_" in norm and "lora_unet" not in norm:      # one text encoder only (SDXL has two)
+            return "sd15"
+        return "unknown"
     return "unknown"
+
+
+def _cross_attn_width(keys: list[str], tensors: dict[str, Any]) -> int | None:
+    """The text-conditioning width seen by the UNet's cross-attention (attn2 to_k / to_v) in a LoRA."""
+    for k in keys:
+        n = k.replace(".", "_")
+        if "attn2" in n and ("to_k" in n or "to_v" in n) and ("lora_down" in n or "lora_A" in n or "lora_a_" in n):
+            shape = _shape(tensors, k)
+            if shape and len(shape) >= 2:
+                return int(shape[1])
+    return None
 
 
 def _text_encoder_arch(keyset: set[str], tensors: dict[str, Any]) -> str:

@@ -138,6 +138,24 @@ def controlnet_labels(items: list[dict]) -> list[dict]:
     return items
 
 
+def civitai_arch(base_model: Any) -> str | None:
+    """Civitai's "baseModel" (e.g. "Illustrious", "SDXL 1.0", "SD 1.5") as one of Atelier's architectures."""
+    b = str(base_model or "").lower()
+    if not b:
+        return None
+    if any(t in b for t in ("sdxl", "pony", "illustrious", "noobai", "noob ai")):
+        return "sdxl"
+    if b.startswith("sd 1") or b.startswith("sd1"):
+        return "sd15"
+    if b.startswith("sd 2") or b.startswith("sd2"):
+        return "sd2"
+    if "flux" in b:
+        return "flux"
+    if "z-image" in b or "zimage" in b:
+        return "zimage"
+    return None
+
+
 class ModelLibrary:
     def __init__(self, models_root: Callable[[], Path], hashes: HashIndex, bus: EventBus,
                  cache_file: Path, extra_dirs: Callable[[], dict[str, list[Path]]] | None = None) -> None:
@@ -277,18 +295,27 @@ class ModelLibrary:
     def counts(self) -> dict[str, int]:
         return {k: len(v) for k, v in self.scan().items()}
 
+    @staticmethod
+    def arch_of(e: "ModelEntry") -> str:
+        """The file's own architecture; Civitai's base model fills in when the file doesn't say."""
+        arch = e.info.arch if e.info else "unknown"
+        if arch in ("unknown", ""):
+            arch = civitai_arch((e.civitai or {}).get("base_model")) or arch
+        return arch
+
     def options(self) -> dict[str, list[dict[str, Any]]]:
         """Compact lists for the Create page dropdowns."""
         data = self.scan()
 
         def pack(e: ModelEntry) -> dict[str, Any]:
             info = e.info
+            arch = self.arch_of(e)
             return {
                 "name": e.name,
                 "label": (e.civitai or {}).get("model_name") or e.path.stem,
                 "file": e.path.name,
-                "arch": info.arch if info else "unknown",
-                "arch_label": ARCH_LABELS.get(info.arch, info.arch) if info else "Unknown",
+                "arch": arch,
+                "arch_label": ARCH_LABELS.get(arch, arch) if arch != "unknown" else "Unknown",
                 "vpred": bool(info and info.vpred),
                 "latent_channels": info.latent_channels if info else None,
                 "triggers": e.triggers(),
@@ -321,11 +348,12 @@ class ModelLibrary:
         warnings = []
         for name in lora_names:
             e = self.get("loras", name)
-            if not e or not e.info:
+            if not e:
                 continue
-            ok = compatible(e.info.arch, model_arch)
+            arch = self.arch_of(e)
+            ok = compatible(arch, model_arch)
             if ok is False:
-                warnings.append(f"LoRA “{e.path.stem}” is for {ARCH_LABELS.get(e.info.arch, e.info.arch)} "
+                warnings.append(f"LoRA “{e.path.stem}” is for {ARCH_LABELS.get(arch, arch)} "
                                 f"and won't work with this {ARCH_LABELS.get(model_arch, model_arch)} model")
         return warnings
 
