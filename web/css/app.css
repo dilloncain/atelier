@@ -733,3 +733,25 @@ p.lora-warn[hidden] { display: none; }
 div.tex-field { display: grid; gap: 5px; font-size: var(--step--1); color: var(--muted); }
 div.tex-field > span { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 18px; }
 div.tex-field > span .icon-btn { width: 22px; height: 22px; margin: -4px 0; }
+
+/* Find in prompt: a highlight layer behind the (transparent) textarea, and the find bar under it */
+.prompt-hl { position: absolute; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; word-wrap: break-word; color: transparent;
+  background: var(--sunken); border-style: solid; border-color: transparent; pointer-events: none; z-index: 0; }
+.prompt-hl mark { background: rgba(210, 166, 74, .32); color: transparent; border-radius: 2px; }
+.prompt-hl mark.cur { background: rgba(230, 192, 106, .85); box-shadow: 0 0 0 1px var(--gilt-hi); }
+.prompt-wrap textarea.finding { background: transparent; position: relative; z-index: 1; }
+.find-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line-soft);
+  border-radius: var(--r-m); background: var(--panel-2, var(--sunken)); }
+.find-bar > svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.find-bar input { flex: 1 1 120px; min-width: 90px; height: 28px; padding: 3px 8px; font-size: 12.5px; }
+.find-bar .find-count { font-size: 12px; min-width: 64px; }
+.find-bar.none input[type=search] { border-color: var(--madder); }
+/* Create: folded LoRA list (switch + name only) */
+.fold-btn { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.fold-btn .chev { width: 14px; height: 14px; transition: transform .15s; color: var(--muted); }
+.fold-btn .chev.open { transform: rotate(90deg); }
+.fold-btn:hover .chev { color: var(--paper); }
+.lora.compact { display: flex; align-items: center; gap: 10px; padding: 5px 0; min-height: 0; }
+.lora.compact .lora-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+.lora.compact .badge { flex: none; }
+.resolved-pop textarea { font-size: 12.5px; }
