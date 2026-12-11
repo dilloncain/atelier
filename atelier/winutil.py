@@ -58,17 +58,76 @@ def clean_env(extra_remove: Iterable[str] = ()) -> dict[str, str]:
 
 
 def open_path(path: Path, select: bool = False) -> None:
-    """Show a folder (or select a file) in Explorer."""
+    """Show a folder (or select a file) in Explorer, in front of the browser."""
     path = Path(path)
     if IS_WINDOWS:
+        folder = path if path.is_dir() else path.parent
+        before = _explorer_windows()
         if select and path.exists():
             subprocess.Popen(["explorer.exe", "/select,", str(path)], creationflags=creationflags(hidden=False))
         else:
-            os.startfile(str(path if path.is_dir() else path.parent))  # type: ignore[attr-defined]
+            os.startfile(str(folder))  # type: ignore[attr-defined]
+        import threading
+        threading.Thread(target=_raise_explorer, args=(before, folder.name), name="explorer-front", daemon=True).start()
         return
     opener = shutil.which("xdg-open") or shutil.which("open")
     if opener:
         subprocess.Popen([opener, str(path if path.is_dir() else path.parent)])
+
+
+def _explorer_windows() -> dict[int, str]:
+    """Visible Explorer folder windows (class CabinetWClass): handle -> title. Empty off Windows or on error."""
+    if not IS_WINDOWS:
+        return {}
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32")
+        found: dict[int, str] = {}
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def each(hwnd, _lparam):
+            cls = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, cls, 64)
+            if cls.value == "CabinetWClass" and user32.IsWindowVisible(hwnd):
+                title = ctypes.create_unicode_buffer(512)
+                user32.GetWindowTextW(hwnd, title, 512)
+                found[int(hwnd)] = title.value
+            return True
+        user32.EnumWindows(proc(each), 0)
+        return found
+    except Exception:  # pragma: no cover - Windows only
+        return {}
+
+
+def _raise_explorer(before: dict[int, str], folder_name: str, timeout: float = 4.0) -> None:
+    """Bring the Explorer window just opened (or the one already showing that folder) to the front.
+
+    Windows only lets the foreground app hand over the focus, and that is the browser, not Atelier; a
+    synthetic Alt key press makes Windows accept SetForegroundWindow from us, the usual workaround.
+    """
+    import time
+    try:
+        import ctypes
+        user32 = ctypes.WinDLL("user32")
+        end = time.time() + timeout
+        hwnd = 0
+        while time.time() < end and not hwnd:
+            time.sleep(0.15)
+            now = _explorer_windows()
+            fresh = [h for h in now if h not in before]
+            same = [h for h, t in now.items() if folder_name and t.lower().startswith(folder_name.lower())]
+            hwnd = (fresh or same or [0])[0]
+        if not hwnd:
+            return
+        VK_MENU, KEYUP, SW_RESTORE, SW_SHOW = 0x12, 0x0002, 9, 5
+        user32.ShowWindow(hwnd, SW_RESTORE if user32.IsIconic(hwnd) else SW_SHOW)
+        user32.keybd_event(VK_MENU, 0, 0, 0)
+        user32.SetForegroundWindow(hwnd)
+        user32.keybd_event(VK_MENU, 0, KEYUP, 0)
+        user32.BringWindowToTop(hwnd)
+    except Exception as exc:  # pragma: no cover - Windows only; the folder still opened
+        log.debug("Couldn't bring Explorer to the front: %s", exc)
 
 
 def recycle(paths: Sequence[Path], fallback_dir: Path | None = None) -> list[Path]:

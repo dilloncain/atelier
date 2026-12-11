@@ -53,7 +53,7 @@ DEFAULTS: dict[str, Any] = {
     "model": DEFAULT_MODEL, "controlnet": DEFAULT_CONTROLNET, "cn_strength": 0.7, "cn_start": 0.0, "cn_end": 0.8,
     "denoise": 0.25, "steps": 25, "cfg": 5.5, "sampler": "euler_ancestral", "scheduler": "normal", "seed": 12345,
     "positive": DEFAULT_PROMPT, "negative": DEFAULT_NEGATIVE, "tile": 1024, "overlap": 256, "min_cover": 0.02,
-    "detail_sigma": 0.0, "min_island": 0, "loras": [],
+    "detail_sigma": 0.0, "min_island": 0, "clean_specks": True, "loras": [],
 }
 STRENGTH_WARN = 0.40
 KEEP_WORK = 3          # prepared atlases kept on disk (an 8192² atlas needs ~270 MB of cache)
@@ -148,6 +148,7 @@ def normalize_params(data: dict[str, Any]) -> dict[str, Any]:
     p["min_cover"] = round(clamp(data.get("min_cover", 0.02), 0.0, 1.0, 0.02), 4)
     p["detail_sigma"] = round(clamp(data.get("detail_sigma", 0.0), 0.0, 20.0, 0.0), 2)
     p["min_island"] = int(clamp(data.get("min_island", 0), 0, 1 << 30, 0, int))
+    p["clean_specks"] = data.get("clean_specks", True) is not False
     p["loras"] = [{"name": str(l["name"]).strip(), "strength": round(clamp(l.get("strength", 1.0), -4.0, 4.0, 1.0), 3)}
                   for l in (data.get("loras") or []) if isinstance(l, dict) and str(l.get("name") or "").strip()
                   and l.get("enabled") is not False]
@@ -179,6 +180,15 @@ def check_sheet(name: str, source: str, p: dict[str, Any], run: TextureRun, stat
     if stats.get("changed_islands"):
         changed, total = stats["changed_islands"]
         lines += [f"Islands changed: {changed} of {total} (min {p['min_island']} px).", ""]
+    if stats.get("skipped_islands"):
+        lines += ["Skipped because they are smaller than min-island (kept exactly as they were):", "",
+                  "| Island | Size px (1/4) | Centre (x, y) |", "|---|---|---|"]
+        lines += [f"| {i['island']} | {i['px']} | {i['x']}, {i['y']} |" for i in stats["skipped_islands"]]
+        lines.append("")
+    sp = stats.get("specks")
+    if sp is not None:
+        lines += [f"Specks cleaned: {sp['count']} small spots ({sp['px']} px) put back to the source." if sp["count"]
+                  else "Specks cleaned: none found.", ""]
     if run.failed:
         lines += [f"Tiles that failed and stayed original: {', '.join(str(n) for n in sorted(run.failed))}.", ""]
     lines += ["| Island | Size px (1/4) | mean dE | dL | db (yellow) |", "|---|---|---|---|---|"]
@@ -186,7 +196,8 @@ def check_sheet(name: str, source: str, p: dict[str, Any], run: TextureRun, stat
         lines.append(f"| {i['island']} | {i['px']} | {i['de']:.2f} | {i['dl']:+.2f} | {i['db']:+.2f} |")
     lines += ["", "| Tile | mean dE |", "|---|---|"]
     for t in stats.get("tiles") or []:
-        lines.append(f"| {t['tile']} | {t['de']:.2f} |")
+        flag = "  ⚠ high: check this tile" if t["de"] > 3 else ""
+        lines.append(f"| {t['tile']} | {t['de']:.2f}{flag} |")
     return "\n".join(lines) + "\n"
 
 
@@ -358,9 +369,31 @@ class TextureStudio:
         return (paths.input / "atelier" / "texture" / run_id, paths.output / "atelier" / "texture_tmp" / run_id,
                 f"atelier/texture/{run_id}")
 
+    def defaults_for(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """Fill an empty model or ControlNet with the tested default (scripts may leave them out)."""
+        settings = dict(settings or {})
+        model, cn = self._default_names()
+        if not str(settings.get("model") or "").strip() and model:
+            settings["model"] = model
+        if not str(settings.get("controlnet") or "").strip() and cn:
+            settings["controlnet"] = cn
+        return settings
+
+    def _default_names(self) -> tuple[str | None, str | None]:
+        """The tested model and Tile ControlNet as named in the Library, found by file name (subfolders are fine)."""
+        opts = self.app.library.options()
+
+        def find(names: list[str], want: str) -> str | None:
+            want = want.lower()
+            return next((n for n in names if Path(n.replace("\\", "/")).name.lower() == want), None)
+        models = [m["name"] for m in opts["models"] if m.get("kind") == "checkpoint"]
+        cns = [c["name"] for c in opts.get("controlnets", [])]
+        cn = find(cns, DEFAULT_CONTROLNET) or next((c for c in cns if "tile" in c.lower()), None)
+        return find(models, DEFAULT_MODEL), cn
+
     def start_pass(self, body: dict[str, Any]) -> dict[str, Any]:
         src = self.source(str(body.get("source") or ""))
-        p = normalize_params(body.get("settings") or {})
+        p = normalize_params(self.defaults_for(body.get("settings") or {}))
         arch = self._check(p)
         g = self.grid(src["key"], p["tile"], p["overlap"], p["min_cover"])
         want = body.get("tiles")
@@ -399,7 +432,7 @@ class TextureStudio:
 
     def start_seed_check(self, body: dict[str, Any]) -> dict[str, Any]:
         src = self.source(str(body.get("source") or ""))
-        p = normalize_params(body.get("settings") or {})
+        p = normalize_params(self.defaults_for(body.get("settings") or {}))
         arch = self._check(p)
         box = body.get("box") or []
         try:
@@ -505,7 +538,8 @@ class TextureStudio:
             before_after = Path(f"{stem}_before_after.png")
             res = self.worker("blend", {
                 "src": str(path), "work": src["work"], "tile": run.tile, "overlap": run.overlap, "results": results,
-                "detail_sigma": p["detail_sigma"], "min_island": p["min_island"], "out": str(out),
+                "detail_sigma": p["detail_sigma"], "min_island": p["min_island"], "clean_specks": p["clean_specks"],
+                "out": str(out),
                 "before_after": str(before_after), "preview": str(Path(src["work"]) / "result.png")}, timeout=1800)
             stats = res.get("stats") or {}
             check = Path(f"{stem}_check.md")
@@ -520,9 +554,10 @@ class TextureStudio:
                 "positive": p["positive"], "negative": p["negative"],
                 "tile": run.tile, "overlap": run.overlap, "min_cover": p["min_cover"],
                 "tiles_run": sorted(run.results), "tiles_failed": sorted(run.failed), "tiles_total": run.tiles_total,
-                "detail_sigma": p["detail_sigma"], "min_island": p["min_island"],
+                "detail_sigma": p["detail_sigma"], "min_island": p["min_island"], "clean_specks": p["clean_specks"],
                 "check": {"mean_de": stats.get("mean_de"), "p95_de": stats.get("p95_de"),
-                          "changed_islands": stats.get("changed_islands")},
+                          "changed_islands": stats.get("changed_islands"), "skipped_islands": stats.get("skipped_islands"),
+                          "specks": stats.get("specks")},
                 "files": {"check_sheet": check.name, "before_after": before_after.name},
             }
             write_json_atomic(out.with_suffix(".json"), sidecar)
@@ -611,13 +646,10 @@ class TextureStudio:
         online = self.app.monitor.online
         with self._lock:
             run = self.run.public() if self.run else None
-        names = {m["name"] for m in models}
-        cn_names = {c["name"] for c in cns}
+        default_model, default_cn = self._default_names()
         return {
             "defaults": DEFAULTS, "strength_warn": STRENGTH_WARN,
-            "default_model": DEFAULT_MODEL if DEFAULT_MODEL in names else None,
-            "default_controlnet": DEFAULT_CONTROLNET if DEFAULT_CONTROLNET in cn_names else next(
-                (c["name"] for c in cns if "tile" in c["name"].lower()), None),
+            "default_model": default_model, "default_controlnet": default_cn,
             "models": models, "controlnets": cns, "loras": [{"name": l["name"], "label": l["label"], "arch": l["arch"]}
                                                            for l in opts["loras"]],
             "samplers": self.app.monitor.combo_options("KSampler", "sampler_name") if online else [],
