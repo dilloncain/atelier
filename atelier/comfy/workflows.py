@@ -54,8 +54,23 @@ class UpscaleSpec:
 
 
 @dataclass
+class ControlNetSpec:
+    name: str
+    strength: float = 1.0
+    start: float = 0.0
+    end: float = 1.0
+    image: str = ""                 # empty = the image being worked on (Image to image, Upscale refine, texture tiles)
+
+
+MODES = ("txt2img", "img2img", "upscale", "texture_tile")
+MAX_SIDE = 4096
+MAX_SIDE_TILED = 8192               # with the tiled VAE, large images fit in graphics memory
+TILED_VAE = {"tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8}
+
+
+@dataclass
 class GenRequest:
-    mode: str = "txt2img"           # txt2img | img2img | upscale
+    mode: str = "txt2img"           # txt2img | img2img | upscale | texture_tile
     model: str = ""
     model_kind: str = "checkpoint"  # checkpoint | diffusion
     arch: str = "sdxl"
@@ -82,6 +97,8 @@ class GenRequest:
     source_image: str = ""          # file name in ComfyUI's input folder
     hires: HiresSpec = field(default_factory=HiresSpec)
     upscale: UpscaleSpec = field(default_factory=UpscaleSpec)
+    controlnets: list[ControlNetSpec] = field(default_factory=list)
+    tiled_vae: bool = False         # VAEEncodeTiled / VAEDecodeTiled, for very large images
     prefix: str = ""
 
     def public(self) -> dict[str, Any]:
@@ -98,8 +115,8 @@ def normalize(data: dict[str, Any]) -> GenRequest:
         raise ValidationError("request", "expected an object")
     r = GenRequest()
     r.mode = str(data.get("mode") or "txt2img")
-    if r.mode not in ("txt2img", "img2img", "upscale"):
-        raise ValidationError("mode", "must be txt2img, img2img or upscale")
+    if r.mode not in MODES:
+        raise ValidationError("mode", "must be txt2img, img2img, upscale or texture_tile")
     r.model = str(data.get("model") or "").strip()
     r.model_kind = "diffusion" if data.get("model_kind") == "diffusion" else "checkpoint"
     r.arch = str(data.get("arch") or ("zimage" if r.model_kind == "diffusion" else "sdxl"))
@@ -125,8 +142,10 @@ def normalize(data: dict[str, Any]) -> GenRequest:
     r.quality = parse_bool(data.get("quality", True))
     r.negative_preset = parse_bool(data.get("negative_preset", True))
     multiple = 16 if r.arch in DIFFUSION_ARCHS else 8
-    r.width = _round_to(int(clamp(data.get("width", 1024), 256, 4096, 1024, int)), multiple)
-    r.height = _round_to(int(clamp(data.get("height", 1024), 256, 4096, 1024, int)), multiple)
+    r.tiled_vae = parse_bool(data.get("tiled_vae", False)) and r.mode != "txt2img"
+    side = MAX_SIDE_TILED if r.tiled_vae else MAX_SIDE
+    r.width = _round_to(int(clamp(data.get("width", 1024), 256, side, 1024, int)), multiple)
+    r.height = _round_to(int(clamp(data.get("height", 1024), 256, side, 1024, int)), multiple)
     r.batch = int(clamp(data.get("batch", 1), 1, 16, 1, int))
     r.steps = int(clamp(data.get("steps", 28), 1, 200, 28, int))
     r.cfg = round(clamp(data.get("cfg", 6.0), 0.0, 30.0, 6.0), 2)
@@ -159,6 +178,20 @@ def normalize(data: dict[str, Any]) -> GenRequest:
         steps=int(clamp(u.get("steps", 12), 1, 150, 12, int)),
     )
     r.prefix = str(data.get("prefix") or "").strip()
+    for raw in data.get("controlnets") or []:
+        if not isinstance(raw, dict) or not str(raw.get("name") or "").strip() or raw.get("enabled") is False:
+            continue
+        start = round(clamp(raw.get("start", 0.0), 0.0, 1.0, 0.0), 3)
+        end = round(clamp(raw.get("end", 1.0), 0.0, 1.0, 1.0), 3)
+        if end <= start:
+            raise ValidationError("controlnets", "a ControlNet must end after it starts")
+        cn = ControlNetSpec(str(raw["name"]).strip(), round(clamp(raw.get("strength", 1.0), 0.0, 10.0, 1.0), 3),
+                            start, end, str(raw.get("image") or "").strip())
+        if not cn.image and r.mode == "txt2img":
+            raise ValidationError("controlnets", "in Text to image a ControlNet needs its own guide image")
+        r.controlnets.append(cn)
+    if len(r.controlnets) > 4:
+        raise ValidationError("controlnets", "use up to 4 ControlNets")
 
     needs_model = r.mode != "upscale" or r.upscale.refine
     if needs_model:
@@ -172,7 +205,9 @@ def normalize(data: dict[str, Any]) -> GenRequest:
                 raise ValidationError("clip", "this model needs a text encoder")
             if not r.vae:
                 raise ValidationError("vae", "this model needs a VAE")
-    if r.mode in ("img2img", "upscale") and not r.source_image:
+    if r.controlnets and r.arch in DIFFUSION_ARCHS:
+        raise ValidationError("controlnets", "ControlNets work with SDXL and SD 1.5 checkpoints here")
+    if r.mode in ("img2img", "upscale", "texture_tile") and not r.source_image:
         raise ValidationError("source_image", "add a source image first")
     if r.mode == "upscale" and not r.upscale.upscaler and r.upscale.scale > 1 and not r.upscale.refine:
         raise ValidationError("upscale", "pick an upscale model")
@@ -306,6 +341,28 @@ def build(req: GenRequest, positive: str, negative: str, *, seed: int,
                        width=width, height=height, crop=crop)
         return ref(scaled)
 
+    def vae_encode(pixels: list, title: str) -> list:
+        if req.tiled_vae:
+            return ref(g.add("VAEEncodeTiled", f"{title} (tiled)", pixels=pixels, vae=vae_ref, **TILED_VAE))
+        return ref(g.add("VAEEncode", title, pixels=pixels, vae=vae_ref))
+
+    def vae_decode(samples: list, title: str = "Decode") -> list:
+        if req.tiled_vae:
+            return ref(stage(g.add("VAEDecodeTiled", f"{title} (tiled)", samples=samples, vae=vae_ref, **TILED_VAE),
+                             "Decoding", 1))
+        return ref(stage(g.add("VAEDecode", title, samples=samples, vae=vae_ref), "Decoding", 1))
+
+    def controlnets(pos: list, neg: list, pixels: list | None) -> tuple[list, list]:
+        """ControlNetApplyAdvanced takes and returns both conditionings."""
+        for i, cn in enumerate(req.controlnets, 1):
+            loader = stage(g.add("ControlNetLoader", f"ControlNet {i}", control_net_name=cn.name), "Loading ControlNet", 1)
+            hint = ref(g.add("LoadImage", f"ControlNet {i} image", image=cn.image.replace("\\", "/"))) if cn.image else pixels
+            nid = g.add("ControlNetApplyAdvanced", f"Apply ControlNet {i}", positive=pos, negative=neg,
+                        control_net=ref(loader), image=hint, strength=cn.strength, start_percent=cn.start,
+                        end_percent=cn.end, vae=vae_ref)
+            pos, neg = ref(nid, 0), ref(nid, 1)
+        return pos, neg
+
     def save(images: list) -> None:
         decode_target = images
         stage(g.add("SaveImage", "Save", images=decode_target, filename_prefix=prefix), "Saving", 0.3)
@@ -328,22 +385,27 @@ def build(req: GenRequest, positive: str, negative: str, *, seed: int,
                                 scale_by=req.upscale.scale / 4 if req.upscale.upscaler else req.upscale.scale))
         if req.upscale.refine:
             load_model()
-            pos, neg = encode()
-            latent = ref(g.add("VAEEncode", "Encode", pixels=img_ref, vae=vae_ref))
+            pos, neg = controlnets(*encode(), img_ref)
+            latent = vae_encode(img_ref, "Encode")
             out = sampler(latent, pos, neg, steps=req.upscale.steps, denoise=req.upscale.denoise, seed_=seed,
                           label="Refining details", title="Refine")
-            img_ref = ref(stage(g.add("VAEDecode", "Decode", samples=out, vae=vae_ref), "Decoding", 1))
+            img_ref = vae_decode(out)
         save(img_ref)
     else:
         load_model()
         pos, neg = encode()
-        if req.mode == "img2img":
-            pixels = load_source(req.width, req.height)
+        if req.mode in ("img2img", "texture_tile"):
+            if req.mode == "texture_tile":   # tiles arrive at their final size; never rescale or crop them
+                pixels = ref(g.add("LoadImage", "Tile", image=req.source_image.replace("\\", "/")))
+            else:
+                pixels = load_source(req.width, req.height)
+            pos, neg = controlnets(pos, neg, pixels)
             if req.batch > 1:
                 pixels = ref(g.add("RepeatImageBatch", "Batch", image=pixels, amount=req.batch))
-            latent = ref(g.add("VAEEncode", "Encode source", pixels=pixels, vae=vae_ref))
+            latent = vae_encode(pixels, "Encode source")
             denoise = req.denoise
         else:
+            pos, neg = controlnets(pos, neg, None)
             latent_cls = "EmptySD3LatentImage" if req.arch in DIFFUSION_ARCHS else "EmptyLatentImage"
             latent = ref(g.add(latent_cls, "Canvas", width=req.width, height=req.height, batch_size=req.batch))
             denoise = 1.0
@@ -366,8 +428,7 @@ def build(req: GenRequest, positive: str, negative: str, *, seed: int,
                                       upscale_method="bislerp", width=tw, height=th, crop="disabled"))
             samples = sampler(hr_latent, pos, neg, steps=hr.steps, denoise=hr.denoise, seed_=seed,
                               label="Hi-res pass", title="Hi-res sampler")
-        image = stage(g.add("VAEDecode", "Decode", samples=samples, vae=vae_ref), "Decoding", 1)
-        save(ref(image))
+        save(vae_decode(samples))
 
     meta = {
         "v": 1,
@@ -444,4 +505,6 @@ def check_against_comfy(req: GenRequest, combo: Any) -> list[str]:
         check("UpscaleModelLoader", "model_name", req.hires.upscaler, "Upscaler")
     if req.mode == "upscale":
         check("UpscaleModelLoader", "model_name", req.upscale.upscaler, "Upscaler")
+    for cn in req.controlnets:
+        check("ControlNetLoader", "control_net_name", cn.name, "ControlNet")
     return problems
