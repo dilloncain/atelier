@@ -9,7 +9,7 @@ export function mount(root) { const v = new TextureView(root); v.init(); return 
 
 const img = (token, w = 0) => "/api/texture/image?" + qs({ t: token, w: w || "" });
 const ACTIVE = ["preparing", "running", "blending"];
-const TABS = [["tiles", "Tiles"], ["seeds", "Seed check"], ["result", "Result"]];
+const TABS = [["tiles", "Tiles"], ["mask", "Skin mask"], ["seeds", "Seed check"], ["result", "Result"], ["maps", "Maps"]];
 // Overlap follows as a quarter of the tile (still editable). Tile numbers change with the size.
 const TILE_PRESETS = [[512, "Fine: more tiles, little context per tile"], [768, "Medium: between fine and default"],
   [1024, "Default: what SDXL is trained for"], [1536, "Wide: more context, fewer odd shapes on big flat areas; more VRAM"]];
@@ -25,6 +25,9 @@ class TextureView {
     this.box = null;               // seed-check crop [x, y, size] in atlas pixels
     this.run = null;
     this.jobProgress = {};         // job id -> 0..1 for the run's tiles
+    this.mk = { points: [], tolerance: 12, grow: 0, holes: 0, connected: true, draft: null, cover: null, busy: false };
+    this.mo = null;                // Maps tab settings
+    this.mapsOut = null; this.packOut = null; this.seamOut = null;
     this.profiles = new ProfileBar({ kind: "texture", capture: () => structuredClone(this.o), apply: (settings) => {
       Object.assign(this.o, settings); this.save(); this.renderLeft();
       if (this.src) this.loadGrid();
@@ -50,10 +53,14 @@ class TextureView {
     await this.loadStatus(saved.settings);
     this.tab = TABS.some(([k]) => k === saved.tab) ? saved.tab : "tiles";
     this.lastPath = saved.path || "";
+    this.lastMask = saved.mask || "";
+    this.mo = { ...structuredClone(this.st.map_defaults), ...(saved.maps || {}) };
+    this.pk = saved.pack || [{ path: "", fill: "255" }, { path: "", fill: "255" }, { path: "", fill: "255" }, { path: "", fill: "255" }];
+    this.sm = { ref: "", band: "", ref_band: "", reach: 256, strength: 1, contrast: false, ...(saved.seam || {}) };
     if (this.st.run) this.run = this.st.run;
     if (store.pendingTexturePrompt) { this.takePrompt(store.pendingTexturePrompt); store.pendingTexturePrompt = null; }
     this.renderTabs(); this.renderLeft(); this.renderRight();
-    if (saved.path) this.openSource({ path: saved.path }, { quiet: true, tiles: saved.tiles, box: saved.box });
+    if (saved.path) this.openSource({ path: saved.path, mask: saved.mask || "" }, { quiet: true, tiles: saved.tiles, box: saved.box });
   }
 
   unmount() { this.flush(); this.offs.forEach((f) => f()); }
@@ -63,7 +70,7 @@ class TextureView {
     clearTimeout(this.timer);
     if (!this.o) return;
     api.post("/api/ui-state", { key: "texture", value: { settings: this.o, path: this.src?.path || this.lastPath, tab: this.tab,
-      tiles: [...this.sel], box: this.box } }).catch(() => {});
+      tiles: [...this.sel], box: this.box, mask: this.src ? this.src.mask || "" : this.lastMask, maps: this.mo, pack: this.pk, seam: this.sm } }).catch(() => {});
   }
 
   async loadStatus(savedSettings) {
@@ -85,8 +92,10 @@ class TextureView {
   async openSource(body, { quiet = false, tiles = null, box = null } = {}) {
     this.opening = true; this.renderLeft();
     try {
+      const prevPath = this.src?.path;
       this.src = await api.post("/api/texture/open", body);
-      this.lastPath = this.src.path;
+      this.lastPath = this.src.path; this.lastMask = this.src.mask || "";
+      if (prevPath !== this.src.path) { this.mk.points = []; this.mk.draft = null; this.mk.cover = null; this.mapsOut = null; this.seamOut = null; }
       this.box = box && box[2] ? box : this.defaultBox();
       await this.loadGrid({ keep: tiles && tiles.length ? tiles : null });
       if (this.src.note && !quiet) toast(this.src.note, "info");
@@ -145,7 +154,7 @@ class TextureView {
 
   async refreshVersions() {
     if (!this.src) return;
-    try { const s = await api.post("/api/texture/open", { path: this.src.path }); this.src.versions = s.versions; } catch { /* keep the old list */ }
+    try { const s = await api.post("/api/texture/open", { path: this.src.path, mask: this.src.mask || "" }); this.src.versions = s.versions; } catch { /* keep the old list */ }
     this.renderRight();
   }
 
@@ -197,6 +206,7 @@ class TextureView {
     append(this.left,
       this.profiles.el,
       this.sourceEl(),
+      this.src ? this.maskBlock() : null,
       h("div", { class: "field tex-field" }, h("span", {}, "Prompt",
         resetBtn("the prompt and negative", () => this.resetKeys(["positive", "negative"]))),
         h("textarea", { rows: 3, value: o.positive, "aria-label": "Prompt", oninput: (e) => this.set("positive", e.target.value) })),
@@ -268,7 +278,7 @@ class TextureView {
           : h("span", { class: "muted" }, this.opening ? "Reading the atlas… (an 8192 px atlas takes about half a minute the first time)" : "Drop an RGBA albedo PNG here, choose it, or paste its path."),
         h("div", { class: "row wrap", style: { gap: "6px" } },
           btn(s ? "Choose another" : "Choose file", () => file.click(), { cls: "small", ico: "folder-open" }),
-          s ? btn("Reload", () => this.openSource({ path: s.path }), { cls: "small ghost", ico: "refresh-cw", title: "Read the file again (after you changed it)" }) : null)));
+          s ? btn("Reload", () => this.openSource({ path: s.path, mask: s.mask || "" }), { cls: "small ghost", ico: "refresh-cw", title: "Read the file again (after you changed it)" }) : null)));
     box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("over"); });
     box.addEventListener("dragleave", () => box.classList.remove("over"));
     box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) this.uploadFile(f); });
@@ -345,6 +355,221 @@ class TextureView {
     this.progressBar.firstChild.style.width = `${Math.round(frac * 100)}%`;
   }
 
+  // ------------------------------------------------------------------ skin mask
+  maskBlock() {
+    const s = this.src;
+    const pathIn = h("input", { type: "text", placeholder: "Mask file: white = skin, black = keep", "aria-label": "Path of a skin mask",
+      onkeydown: (e) => { if (e.key === "Enter") use(); } });
+    const use = () => { const v = pathIn.value.trim().replace(/^"|"$/g, ""); if (v) this.openSource({ path: s.path, mask: v }); };
+    const status = s.masked ? [icon("check"), h("span", {}, "Skin mask ", h("strong", { title: s.mask }, s.mask_name), ` · ${(s.cover * 100).toFixed(1)} % of the picture`)]
+      : s.alpha ? [icon("check"), h("span", {}, "Islands come from the transparency.")]
+        : [icon("triangle-alert"), h("span", {}, "No transparency: the whole picture counts, eyes and mouth too. Make a skin mask.")];
+    return h("details", { class: "tex-adv tex-mask", open: !s.alpha || s.masked || !!this.maskOpen, ontoggle: (e) => { this.maskOpen = e.target.open; } },
+      h("summary", {}, icon("chevron-right", "chev"), "Skin mask", h("span", { class: "faint" }, s.masked ? "on" : s.alpha ? "optional" : "needed")),
+      h("p", { class: "tex-mask-status" + (s.masked || s.alpha ? "" : " warn") }, status),
+      h("div", { class: "row wrap", style: { gap: "6px" } },
+        btn(s.masked ? "Make a new mask" : "Make a skin mask", () => { this.tab = "mask"; this.save(); this.renderTabs(); this.renderRight(); }, { cls: "small", ico: "pipette" }),
+        s.masked ? btn("Show mask", () => { this.tab = "mask"; this.mk.draft = null; this.save(); this.renderTabs(); this.renderRight(); }, { cls: "small ghost", ico: "eye" }) : null,
+        s.masked ? btn("Stop using it", () => this.openSource({ path: s.path }), { cls: "small ghost", ico: "x" }) : null),
+      h("div", { class: "row", style: { gap: "6px" } }, h("div", { class: "grow" }, pathIn), btn("Use", use, { cls: "small" })),
+      h("p", { class: "faint", style: { margin: 0, fontSize: "12px" } }, "Only white parts change; edges fade over a few pixels, so eyes, lips and lines get no seam. The mask also limits the Maps tab."));
+  }
+
+  maskEl() {
+    const s = this.src, m = this.mk;
+    const pic = m.draft || (s.masked ? s.mask_preview : s.preview);
+    const dots = h("div", { class: "tex-dots" });
+    const place = () => {
+      clear(dots);
+      m.points.forEach(([x, y], i) => append(dots, h("button", { type: "button", class: "tex-dot", title: "Click to remove this point",
+        style: { left: `${x / s.width * 100}%`, top: `${y / s.height * 100}%` },
+        onclick: (e) => { e.stopPropagation(); m.points.splice(i, 1); place(); this.renderMaskTools(); } })));
+    };
+    place();
+    const stageEl = this.stage(dots, pic);
+    stageEl.classList.add("picking");
+    stageEl.addEventListener("click", (e) => {
+      if (e.target.closest(".tex-dot")) return;
+      const r = stageEl.getBoundingClientRect();
+      m.points.push([Math.round((e.clientX - r.left) / r.width * s.width), Math.round((e.clientY - r.top) / r.height * s.height)]);
+      place(); this.renderMaskTools();
+    });
+    this.maskTools = h("div", { style: { display: "grid", gap: "12px" } });
+    this.renderMaskTools();
+    return h("div", { class: "panel panel-pad", style: { display: "grid", gap: "12px" } },
+      h("div", {}, h("strong", {}, "Skin mask from colour"),
+        h("div", { class: "faint", style: { fontSize: "12.5px" } }, m.draft ? "Dark red = kept as it is. Add or remove points and press Preview again, or save it."
+          : "Click the skin (a few spots: lit, shaded, blush). Everything of a similar colour, connected to your clicks, becomes the mask.")),
+      stageEl, this.maskTools);
+  }
+
+  renderMaskTools() {
+    if (!this.maskTools) return;
+    const m = this.mk;
+    clear(this.maskTools);
+    append(this.maskTools,
+      h("div", { class: "row wrap", style: { gap: "12px", alignItems: "end" } },
+        slider("Tolerance (ΔE)", m.tolerance, 2, 40, 1, (v) => { m.tolerance = v; }, "How different a colour may be from your clicks and still count as skin."),
+        num("Grow / shrink (px)", m.grow, -64, 64, 1, (v) => { m.grow = v; }, "Positive grows the mask, negative shrinks it."),
+        num("Fill holes under (px)", m.holes, 0, 1000000, 100, (v) => { m.holes = v; }, "Small gaps inside the skin (freckles, noise) join the mask. 0 = off."),
+        h("label", { class: "switch", title: "Only areas touching your clicks. Off: every pixel of a similar colour, anywhere." },
+          h("input", { type: "checkbox", checked: m.connected, onchange: (e) => { m.connected = e.target.checked; } }), "Connected to the clicks")),
+      h("div", { class: "row wrap", style: { gap: "8px", alignItems: "center" } },
+        btn(m.busy ? "Working…" : "Preview mask", () => this.previewMask(), { cls: "primary", ico: "scan-eye", disabled: m.busy || !m.points.length }),
+        btn("Save and use", () => this.saveMask(), { ico: "save", disabled: m.busy || !m.draft }),
+        btn("Clear points", () => { m.points = []; m.draft = null; m.cover = null; this.renderRight(); }, { cls: "ghost", ico: "eraser", disabled: !m.points.length }),
+        h("span", { class: "faint num", style: { fontSize: "12.5px" } }, `${m.points.length} point${m.points.length === 1 ? "" : "s"}${m.cover != null ? ` · mask covers ${(m.cover * 100).toFixed(1)} %` : ""}`)),
+      h("p", { class: "faint", style: { margin: 0, fontSize: "12px" } }, "Saved as ", h("code", {}, `${stem(this.src.name).replace(/_v\d{2,}$/, "")}_skinmask_v01.png`),
+        " next to the versions. You can also paint a mask in Krita or Photoshop and load it on the left."));
+  }
+
+  async previewMask() {
+    const m = this.mk;
+    m.busy = true; this.renderMaskTools();
+    try {
+      const r = await api.post("/api/texture/mask/make", { source: this.src.key, points: m.points, tolerance: m.tolerance, grow: m.grow, holes: m.holes, connected: m.connected });
+      m.draft = r.preview + "&v=" + Date.now(); m.cover = r.cover;
+    } catch (e) { errorToast(e); }
+    m.busy = false; this.renderRight();
+  }
+
+  async saveMask() {
+    const m = this.mk;
+    m.busy = true; this.renderMaskTools();
+    try {
+      const r = await api.post("/api/texture/mask/save", { source: this.src.key });
+      this.src = r; this.lastMask = r.mask; m.draft = null; m.points = [];
+      toast(`Saved ${r.mask_name}. Only the skin changes now.`, "success");
+      this.tab = "tiles"; this.renderTabs();
+      await this.loadGrid();
+    } catch (e) { errorToast(e); }
+    m.busy = false; this.save(); this.renderLeft(); this.renderRight();
+  }
+
+  // ------------------------------------------------------------------ maps, packing, seam
+  mapsEl() {
+    const s = this.src, mo = this.mo, presets = this.st.map_presets;
+    const from = [[s.path, `${s.name} (the atlas)`], ...(s.versions || []).map((v) => [v.path, v.name])];
+    if (!from.some(([p]) => p === mo.from)) mo.from = (s.versions && s.versions[0]?.path) || s.path;
+    const setp = (k, v, re = false) => { mo[k] = v; this.save(); if (re) this.renderRight(); };
+    const applyPreset = (key) => { const p = presets[key]; if (!p) return; mo.preset = key;
+      for (const k of ["albedo_size", "maps_size", "albedo", "normal", "height", "strength"]) mo[k] = p[k];
+      this.save(); this.renderRight(); };
+    const sizes = [[0, "Same as the picture"], [4096, "4096"], [2048, "2048"], [1024, "1024"], [512, "512"]];
+    const out = this.mapsOut;
+    return h("div", { style: { display: "grid", gap: "12px" } },
+      h("div", { class: "panel panel-pad", style: { display: "grid", gap: "12px" } },
+        h("div", {}, h("strong", {}, "Maps for Unity"),
+          h("div", { class: "faint", style: { fontSize: "12.5px" } }, "Detail normal and height made from the albedo's own fine detail (no AI, the same every time), sized for a shader preset, with Unity import notes. AO and big shapes are better baked from the mesh in Blender.")),
+        h("div", { class: "row wrap", style: { gap: "12px", alignItems: "end" } },
+          field("Make them from", select(from, mo.from, (v) => setp("from", v))),
+          field("Preset", select(Object.entries(presets).map(([k, p]) => [k, p.label]), mo.preset, applyPreset))),
+        h("div", { class: "row wrap", style: { gap: "16px", alignItems: "center" } },
+          ...[["albedo", "Albedo (resized" + (s.alpha ? ", padded edges)" : ")")], ["normal", "Detail normal"], ["height", "Height (16-bit)"]].map(([k, l]) =>
+            h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!mo[k], onchange: (e) => setp(k, e.target.checked, true) }), l)),
+          s.masked ? h("label", { class: "switch", title: "Outside the skin mask the normal stays flat." },
+            h("input", { type: "checkbox", checked: mo.use_mask !== false, onchange: (e) => setp("use_mask", e.target.checked) }), "Only inside the skin mask") : null),
+        h("div", { class: "row wrap", style: { gap: "12px", alignItems: "end" } },
+          field("Albedo size", select(sizes.map(([v, l]) => [String(v), l]), String(mo.albedo_size), (v) => setp("albedo_size", parseInt(v, 10)))),
+          field("Normal / height size", select(sizes.map(([v, l]) => [String(v), l]), String(mo.maps_size), (v) => setp("maps_size", parseInt(v, 10)))),
+          num("Normal strength", mo.strength, 0, 3, 0.05, (v) => setp("strength", v), "Faces: 0–0.1. Bodies: 0.3–0.5."),
+          num("Detail size (px)", mo.radius, 0.5, 64, 0.5, (v) => setp("radius", v), "How large the detail is, measured on a 4096 atlas. 6 ≈ pores and fine texture; 20 = softer bumps."),
+          h("label", { class: "switch", title: "Off: darker = deeper (pores). On: darker = raised." },
+            h("input", { type: "checkbox", checked: !!mo.invert, onchange: (e) => setp("invert", e.target.checked) }), "Invert")),
+        h("div", { class: "row wrap", style: { gap: "12px", alignItems: "end" } },
+          h("label", { class: "field grow", title: "A picture where the seam (neck edge) is white. The normal fades to flat towards it." },
+            h("span", {}, "Seam mask (optional)"), h("input", { type: "text", value: mo.seam_mask || "", placeholder: "e.g. D:\\Avatar\\neck_seam.png",
+              onchange: (e) => setp("seam_mask", e.target.value.trim().replace(/^"|"$/g, "")) })),
+          num("Fade to flat over (px)", mo.seam_fade, 0, 1024, 8, (v) => setp("seam_fade", v), "Measured on a 4096 atlas.")),
+        h("div", { class: "row wrap", style: { gap: "8px", alignItems: "center" } },
+          btn(this.mapsBusy ? "Making maps…" : "Make maps", () => this.makeMaps(), { cls: "primary", ico: "layers", disabled: !!this.mapsBusy }),
+          h("span", { class: "faint", style: { fontSize: "12.5px" } }, "Saved in a new folder ", h("code", {}, `${stem(s.name).replace(/_v\d{2,}$/, "")}_maps_v01`), " with unity_import.md.")),
+        out ? h("div", { class: "tex-maps-out" },
+          h("div", { class: "tex-version-list" }, Object.entries(out.files).map(([k, f]) => h("a", { class: "tex-version", href: img(f.token), target: "_blank", rel: "noopener", title: f.path },
+            h("img", { src: img(f.token, 256), alt: k }), h("span", { class: "ellipsis" }, f.name), h("small", { class: "faint" }, { albedo: "Albedo", normal: "Normal map", height: "Height" }[k])))),
+          h("div", { class: "row", style: { gap: "6px" } }, btn("Show in folder", () => api.post("/api/texture/reveal", { token: out.folder_token }).catch(errorToast), { cls: "small", ico: "folder-open" })),
+          h("details", { open: true }, h("summary", { class: "muted" }, "Unity import settings"), h("pre", { class: "tex-note" }, out.note))) : null),
+      this.packEl(), this.seamEl());
+  }
+
+  async makeMaps() {
+    this.mapsBusy = true; this.renderRight();
+    try {
+      this.mapsOut = await api.post("/api/texture/maps", { source: this.src.key, ...this.mo });
+      toast("Maps saved", "success");
+    } catch (e) { errorToast(e); }
+    this.mapsBusy = false; this.renderRight();
+  }
+
+  packEl() {
+    const names = ["Red", "Green", "Blue", "Alpha"];
+    const hint = ["e.g. shadow strength (face)", "e.g. matcap mask", "e.g. rim mask", "e.g. smoothness"];
+    const out = this.packOut;
+    return h("details", { class: "panel panel-pad tex-sub", open: !!this.packOpen, ontoggle: (e) => { this.packOpen = e.target.open; } },
+      h("summary", {}, icon("chevron-right", "chev"), h("strong", {}, "Pack masks into one texture"), h("span", { class: "faint" }, "one RGBA texture instead of four, sRGB off")),
+      h("div", { style: { display: "grid", gap: "8px", marginTop: "10px" } },
+        this.pk.map((c, i) => h("div", { class: "row", style: { gap: "8px", alignItems: "center" } },
+          h("span", { class: `tex-ch ch${i}` }, names[i][0]),
+          h("input", { type: "text", class: "grow", value: c.path, placeholder: `${names[i]}: path of a grey picture (${hint[i]})`, "aria-label": `${names[i]} channel picture`,
+            onchange: (e) => { c.path = e.target.value.trim().replace(/^"|"$/g, ""); this.save(); } }),
+          select([["255", "empty = white"], ["0", "empty = black"]], c.fill, (v) => { c.fill = v; this.save(); }),
+          h("label", { class: "switch", title: "Swap black and white" }, h("input", { type: "checkbox", checked: !!c.invert, onchange: (e) => { c.invert = e.target.checked; this.save(); } }), "Invert"))),
+        h("div", { class: "row wrap", style: { gap: "8px", alignItems: "center" } },
+          field("Size", select([["0", "Like the first picture"], ["2048", "2048"], ["1024", "1024"], ["512", "512"]], String(this.pkSize || 0), (v) => { this.pkSize = parseInt(v, 10); })),
+          btn(this.packBusy ? "Packing…" : "Pack", () => this.doPack(), { cls: "primary", ico: "package", disabled: !!this.packBusy })),
+        out ? h("div", { class: "row wrap", style: { gap: "10px", alignItems: "center" } },
+          h("img", { src: img(out.token, 128), alt: "", class: "tex-thumb" }),
+          h("span", {}, h("strong", {}, out.name), h("span", { class: "faint" }, ` · ${out.width} × ${out.height} · import notes in ${out.name.replace(/\.png$/, ".md")}`)),
+          btn("Show in folder", () => api.post("/api/texture/reveal", { token: out.token }).catch(errorToast), { cls: "small ghost", ico: "folder-open" })) : null));
+  }
+
+  async doPack() {
+    this.packBusy = true; this.renderRight();
+    try { this.packOut = await api.post("/api/texture/pack", { source: this.src.key, channels: this.pk, size: this.pkSize || 0 }); toast(`Saved ${this.packOut.name}`, "success"); } catch (e) { errorToast(e); }
+    this.packBusy = false; this.renderRight();
+  }
+
+  seamEl() {
+    const sm = this.sm, out = this.seamOut, s = this.src, mo = this.mo;
+    const pathField = (k, label, ph) => h("label", { class: "field" }, h("span", {}, label),
+      h("input", { type: "text", value: sm[k], placeholder: ph, onchange: (e) => { sm[k] = e.target.value.trim().replace(/^"|"$/g, ""); this.save(); } }));
+    const good = (v) => (v < 1.5 ? "ok" : v < 3 ? "warn" : "bad");
+    return h("details", { class: "panel panel-pad tex-sub", open: !!this.seamOpen, ontoggle: (e) => { this.seamOpen = e.target.open; } },
+      h("summary", {}, icon("chevron-right", "chev"), h("strong", {}, "Match colour across a seam"), h("span", { class: "faint" }, "for the neck between a face and a body atlas")),
+      h("div", { style: { display: "grid", gap: "10px", marginTop: "10px" } },
+        h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, "Paint a strip along the seam white on a black picture, once for each atlas (same size as the atlas). Atelier shifts this atlas's colour so its strip matches the other one's, fading out with distance from the seam. Saved as a new version; nothing is overwritten."),
+        h("div", { class: "grid2" },
+          pathField("band", "This atlas's seam strip", "e.g. D:\\Avatar\\body_neck_band.png"),
+          pathField("ref", "The other atlas (to match)", "e.g. D:\\Avatar\\face_albedo.png"),
+          pathField("ref_band", "The other atlas's seam strip", "e.g. D:\\Avatar\\face_neck_band.png"),
+          field("Start from", select([[s.path, `${s.name} (the atlas)`], ...(s.versions || []).map((v) => [v.path, v.name])], sm.from || mo.from || s.path, (v) => { sm.from = v; this.save(); }))),
+        h("div", { class: "row wrap", style: { gap: "12px", alignItems: "end" } },
+          num("Fade out over (px)", sm.reach, 0, 8192, 16, (v) => { sm.reach = v; this.save(); }, "0 = shift the whole skin. 256 = only near the seam, fading out over 256 px."),
+          num("Strength", sm.strength, 0, 1, 0.05, (v) => { sm.strength = v; this.save(); }),
+          h("label", { class: "switch", title: "Also match how varied the colour is, not just its average. Stronger; try without first." },
+            h("input", { type: "checkbox", checked: !!sm.contrast, onchange: (e) => { sm.contrast = e.target.checked; this.save(); } }), "Match contrast too"),
+          btn(this.seamBusy ? "Matching…" : "Match colour", () => this.doSeam(), { cls: "primary", ico: "blend", disabled: !!this.seamBusy })),
+        out ? h("div", { style: { display: "grid", gap: "8px" } },
+          h("div", { class: "tex-stats" },
+            stat("Seam ΔE before", out.stats.band_de_before, good(out.stats.band_de_before), "colour difference between the two strips"),
+            stat("Seam ΔE after", out.stats.band_de_after, good(out.stats.band_de_after), "under 1.5 is invisible")),
+          h("div", { class: "row wrap", style: { gap: "6px", alignItems: "center" } }, h("strong", {}, out.name),
+            btn("Show in folder", () => api.post("/api/texture/reveal", { token: out.token }).catch(errorToast), { cls: "small", ico: "folder-open" }),
+            h("a", { class: "btn small ghost", href: img(out.before_after), target: "_blank", rel: "noopener" }, icon("external-link"), "Side by side"))) : null));
+  }
+
+  async doSeam() {
+    this.seamBusy = true; this.renderRight();
+    try {
+      const sm = this.sm;
+      this.seamOut = await api.post("/api/texture/seam", { source: this.src.key, from: sm.from || "", ref: sm.ref, band: sm.band, ref_band: sm.ref_band,
+        reach: sm.reach, strength: sm.strength, contrast: sm.contrast });
+      this.src.versions = this.seamOut.versions;
+      toast(`Saved ${this.seamOut.name}`, "success");
+    } catch (e) { errorToast(e); }
+    this.seamBusy = false; this.renderRight();
+  }
+
   // ------------------------------------------------------------------ right: tiles, seed check, result
   renderRight() {
     if (!this.right || !this.st) return;
@@ -352,19 +577,22 @@ class TextureView {
     if (!this.src) {
       append(this.right, h("div", { class: "panel empty" }, icon("grid-3x3"), h("h2", {}, "No atlas open"),
         h("p", {}, "Open an RGBA albedo atlas. Atelier shows its tile grid here, and nothing runs until you press Run."),
-        h("p", { class: "faint" }, "Islands are the parts with alpha above 0. Each tile is improved with Image to image and a Tile ControlNet, then feathered back in, inside the islands only.")));
+        h("p", { class: "faint" }, "Islands are the parts with alpha above 0, or the white parts of a skin mask for pictures without transparency. Each tile is improved with Image to image and a Tile ControlNet, then feathered back in, inside the islands only.")));
       return;
     }
     if (this.tab === "tiles") append(this.right, this.tilesEl());
+    else if (this.tab === "mask") append(this.right, this.maskEl());
     else if (this.tab === "seeds") append(this.right, this.seedsEl());
+    else if (this.tab === "maps") append(this.right, this.mapsEl());
     else append(this.right, this.resultEl());
     append(this.right, this.versionsEl());
   }
 
-  stage(content) {
+  stage(content, pic = null) {
     const s = this.src;
+    const src_ = pic ? (String(pic).includes("&v=") ? "/api/texture/image?t=" + pic : img(pic)) : img(s.masked && this.tab === "tiles" ? s.mask_preview : s.preview);
     const wrap = h("div", { class: "tex-stage", style: { aspectRatio: `${s.width} / ${s.height}`, width: fitWidth(s) } },
-      h("img", { src: img(s.preview), alt: "The atlas", draggable: "false" }), content);
+      h("img", { src: src_, alt: "The atlas", draggable: "false" }), content);
     return wrap;
   }
 
