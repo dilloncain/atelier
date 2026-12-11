@@ -256,7 +256,12 @@ class CreateView {
 
   lorasEl() {
     const wrap = h("div", { style: { marginTop: "12px" } });
-    const head = h("div", { class: "block-head", style: { marginBottom: "4px" } }, h("h2", {}, "LoRAs"),
+    const compact = !!this.ui.loras_compact && this.s.loras.length > 0;
+    const head = h("div", { class: "block-head", style: { marginBottom: "4px" } },
+      this.s.loras.length ? h("button", { type: "button", class: "fold-btn", "aria-expanded": String(!compact),
+        title: compact ? "Show strengths and trigger words" : "Fold: show only the switch and name of each LoRA",
+        onclick: () => { this.ui.loras_compact = !compact; this.save(); this.renderControls(); } },
+        icon("chevron-right", compact ? "chev" : "chev open"), h("h2", {}, "LoRAs")) : h("h2", {}, "LoRAs"),
       h("span", { class: "hint" }, this.s.loras.length ? `${this.s.loras.filter((l) => l.enabled !== false).length} active` : ""),
       h("div", { class: "tools" }, btn("Add", (e) => this.openLoraPicker(e.currentTarget), { cls: "small ghost", ico: "plus" })));
     append(wrap, head);
@@ -273,6 +278,15 @@ class CreateView {
       const range = h("input", { type: "range", min: -1, max: 2, step: 0.05, value: l.strength, "aria-label": `${stem(l.name)} strength`,
         oninput: () => { l.strength = parseFloat(range.value); out.textContent = l.strength.toFixed(2); this.save(); } });
       range.addEventListener("dblclick", () => { l.strength = 1; range.value = 1; out.textContent = "1.00"; this.save(); });
+      if (compact) {
+        const crow = h("div", { class: `lora compact ${l.enabled === false ? "off" : ""} ${ok ? "" : "mismatch"}`, title: `${l.name}\nStrength ${Number(l.strength).toFixed(2)}` },
+          h("label", { class: "switch", title: "Use this LoRA" }, h("input", { type: "checkbox", checked: l.enabled !== false,
+            onchange: (e) => { l.enabled = e.target.checked; this.save(); if (ok) crow.classList.toggle("off", !l.enabled); else this.renderControls(); } })),
+          h("span", { class: "lora-name" }, info?.label || stem(l.name)),
+          ok ? null : h("span", { class: "badge warn", title: `Made for ${info.arch_label}` }, info.arch_label));
+        append(wrap, crow);
+        return;
+      }
       const row = h("div", { class: `lora ${l.enabled === false ? "off" : ""} ${ok ? "" : "mismatch"}` },
         h("label", { class: "switch", title: "Use this LoRA" }, h("input", { type: "checkbox", checked: l.enabled !== false,
           onchange: (e) => { l.enabled = e.target.checked; this.save(); if (ok) row.classList.toggle("off", !l.enabled); else this.renderControls(); } })),
@@ -389,7 +403,8 @@ class CreateView {
       iconBtn("shuffle", "Wildcards", (e) => this.openWildcards(e.currentTarget)),
       iconBtn("tag", "Embeddings (textual inversions)", (e) => this.openEmbeddings(e.currentTarget)),
       iconBtn("history", "Prompt history", (e) => this.openHistory(e.currentTarget)),
-      iconBtn("eye", "Preview the final prompt", (e) => this.openResolved(e.currentTarget)),
+      iconBtn("search", "Find in the prompt (Ctrl+F)", () => this.posEditor.openFind()),
+      iconBtn("eye", "See and edit the final prompt", (e) => this.openResolved(e.currentTarget)),
       iconBtn("list-checks", "Sort tags into the order this model expects", (e) => this.openSort(e.currentTarget)),
       iconBtn("wand-sparkles", "Improve: expand your idea into a fuller prompt (uses the local Qwen3.5 model)", (e) => this.improve(e.currentTarget)));
 
@@ -663,14 +678,30 @@ class CreateView {
   }
 
   async openResolved(anchor) {
-    try {
-      const r = await api.post("/api/prompt/preview", { request: this.request() });
-      popover(anchor, h("div", { style: { width: "440px", display: "grid", gap: "10px" } },
-        h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, "Exactly what will be sent for the first image, after snippets, wildcards, styles, quality tags and trigger words."),
-        h("div", { class: "meta-block" }, h("div", { class: "label" }, "Positive", iconBtn("copy", "Copy", () => copyText(r.positive, "Copied"), "small")), h("div", { class: "value" }, r.positive || "–")),
-        h("div", { class: "meta-block" }, h("div", { class: "label" }, "Negative", iconBtn("copy", "Copy", () => copyText(r.negative, "Copied"), "small")), h("div", { class: "value" }, r.negative || "–")),
-        r.notes.length ? h("p", { class: "prompt-notes", style: { margin: 0 } }, r.notes.join(" ")) : null), { width: 460 });
-    } catch (e) { errorToast(e); }
+    let r;
+    try { r = await api.post("/api/prompt/preview", { request: this.request() }); } catch (e) { return errorToast(e); }
+    const pos = h("textarea", { rows: 6, value: r.positive || "", "aria-label": "Final prompt", spellcheck: false });
+    const neg = h("textarea", { rows: 3, value: r.negative || "", "aria-label": "Final negative prompt", spellcheck: false });
+    const wild = /[{}]|__\w+__/.test(this.s.positive + this.s.negative);
+    const use = () => {
+      // The final text already holds the quality tags, standard negative, styles and trigger words: switch those off so
+      // nothing is added twice, then put the text in the prompt boxes, where it can be edited and searched like any prompt.
+      const before = structuredClone(this.s);
+      Object.assign(this.s, { positive: pos.value, negative: neg.value, quality: false, negative_preset: false, styles: [] });
+      this.s.loras.forEach((l) => { l.triggers = []; });
+      this.posEditor.value = pos.value; this.negEditor.value = neg.value;
+      this.save(); this.renderControls(); closePopover();
+      toast("The final prompt is now in the prompt boxes. Quality tags, standard negative, styles and trigger words are off, since the text holds them.",
+        "success", { action: { label: "Undo", run: () => { this.s = before; this.posEditor.value = before.positive; this.negEditor.value = before.negative; this.save(); this.renderControls(); } } });
+    };
+    popover(anchor, h("div", { class: "resolved-pop", style: { width: "460px", display: "grid", gap: "10px" } },
+      h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, "Exactly what will be sent for the first image, after snippets, wildcards, styles, quality tags and trigger words. Edit it here, then use it as your prompt."),
+      h("label", { class: "field" }, h("span", {}, "Positive", iconBtn("copy", "Copy", () => copyText(pos.value, "Copied"), "small")), pos),
+      h("label", { class: "field" }, h("span", {}, "Negative", iconBtn("copy", "Copy", () => copyText(neg.value, "Copied"), "small")), neg),
+      wild ? h("p", { class: "model-hint", style: { margin: 0 } }, icon("info"), "Your prompt has wildcards or {a|b} choices: this text is one roll of them, and using it fixes that choice.") : null,
+      r.notes.length ? h("p", { class: "prompt-notes", style: { margin: 0 } }, r.notes.join(" ")) : null,
+      h("div", { class: "row", style: { justifyContent: "flex-end", gap: "8px" } },
+        btn("Use as my prompt", use, { cls: "primary small", ico: "check" }))), { width: 480 });
   }
 
   sizeBlock() {
