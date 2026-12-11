@@ -116,6 +116,16 @@ def civitai_summary(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def controlnet_arch(filename: str) -> str:
+    """ControlNet files carry no reliable architecture marker; their names nearly always say it."""
+    n = filename.lower()
+    if any(k in n for k in ("sdxl", "-xl", "_xl", "xl-", "xl_", "illustrious", "noob", "pony", "union")):
+        return "sdxl"
+    if any(k in n for k in ("sd15", "sd1.5", "v11", "control_v1", "sd-1-5")):
+        return "sd15"
+    return "unknown"
+
+
 class ModelLibrary:
     def __init__(self, models_root: Callable[[], Path], hashes: HashIndex, bus: EventBus,
                  cache_file: Path, extra_dirs: Callable[[], dict[str, list[Path]]] | None = None) -> None:
@@ -291,6 +301,7 @@ class ModelLibrary:
             "vae": [pack(e) for e in data.get("vae", [])],
             "text_encoders": [pack(e) for e in data.get("text_encoders", [])],
             "upscale_models": [pack(e) for e in data.get("upscale_models", [])],
+            "controlnets": [pack(e) | {"arch": controlnet_arch(e.path.name)} for e in data.get("controlnet", [])],
         }
 
     def lora_warnings(self, model_arch: str, lora_names: Iterable[str]) -> list[str]:
