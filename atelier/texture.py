@@ -117,6 +117,84 @@ def next_version(folder: Path, stem: str) -> Path:
         n += 1
 
 
+def next_free(folder: Path, base: str, suffix: str = ".png") -> Path:
+    """Reserve ``<base>_vNN<suffix>`` exclusively (never overwrites)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        candidate = folder / f"{base}_v{n:02d}{suffix}"
+        try:
+            fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            n += 1
+            continue
+        os.close(fd)
+        return candidate
+
+
+def next_free_dir(folder: Path, base: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        candidate = folder / f"{base}_v{n:02d}"
+        try:
+            candidate.mkdir()
+            return candidate
+        except FileExistsError:
+            n += 1
+
+
+# Unity presets for the Maps tab: albedo size, size of the derived maps, which maps, normal strength.
+MAP_PRESETS: dict[str, dict[str, Any]] = {
+    "poiyomi-face-2k": {"label": "Poiyomi · Face · 2K", "shader": "poiyomi", "part": "face", "albedo_size": 2048,
+                        "maps_size": 2048, "albedo": True, "normal": False, "height": False, "strength": 0.1},
+    "poiyomi-face-4k": {"label": "Poiyomi · Face · 4K", "shader": "poiyomi", "part": "face", "albedo_size": 4096,
+                        "maps_size": 2048, "albedo": True, "normal": False, "height": False, "strength": 0.1},
+    "poiyomi-body-2k": {"label": "Poiyomi · Body · 2K", "shader": "poiyomi", "part": "body", "albedo_size": 2048,
+                        "maps_size": 2048, "albedo": True, "normal": True, "height": True, "strength": 0.4},
+    "poiyomi-body-4k": {"label": "Poiyomi · Body · 4K", "shader": "poiyomi", "part": "body", "albedo_size": 4096,
+                        "maps_size": 2048, "albedo": True, "normal": True, "height": True, "strength": 0.4},
+    "liltoon-face-2k": {"label": "lilToon · Face · 2K", "shader": "liltoon", "part": "face", "albedo_size": 2048,
+                        "maps_size": 2048, "albedo": True, "normal": False, "height": False, "strength": 0.1},
+    "liltoon-body-2k": {"label": "lilToon · Body · 2K", "shader": "liltoon", "part": "body", "albedo_size": 2048,
+                        "maps_size": 2048, "albedo": True, "normal": True, "height": True, "strength": 0.4},
+    "light-1k": {"label": "Light · 1K (Quest, small download)", "shader": "poiyomi", "part": "body", "albedo_size": 1024,
+                 "maps_size": 1024, "albedo": True, "normal": False, "height": False, "strength": 0.3},
+}
+MAP_DEFAULTS: dict[str, Any] = {"preset": "poiyomi-body-2k", "radius": 6.0, "invert": False, "use_mask": True,
+                                "seam_mask": "", "seam_fade": 64, **{k: v for k, v in MAP_PRESETS["poiyomi-body-2k"].items()
+                                                                     if k not in ("label", "shader", "part")}}
+
+
+def unity_note(name: str, preset: dict[str, Any], files: dict[str, str], strength: float) -> str:
+    """Import settings and shader slots for the files the Maps tab made."""
+    poi = preset.get("shader") != "liltoon"
+    lines = [f"# Unity import: {name}", "", f"Preset: {preset.get('label', 'custom')}. Made by Atelier {__version__}.", ""]
+    if "albedo" in files:
+        lines += [f"## {Path(files['albedo']).name}", "- Texture Type: Default. **sRGB (Color Texture): on.**",
+                  f"- Max Size: {preset.get('albedo_size') or 'the picture size'}. Compression: High Quality (BC7). "
+                  "Use Crunch Compression: off.",
+                  "- Slot: " + ("Poiyomi → Color & Normals → Main Texture." if poi else "lilToon → Main Color → Texture."), ""]
+    if "normal" in files:
+        lines += [f"## {Path(files['normal']).name}", "- **Texture Type: Normal map** (sRGB turns off by itself).",
+                  f"- Max Size: {preset.get('maps_size') or 'the picture size'}. Compression: High Quality (BC5). "
+                  "Use Crunch Compression: **off** (crunch makes blocky normals).",
+                  "- OpenGL convention (green = up), which is what Unity expects.",
+                  ("- Slot: Poiyomi → Color & Normals → Details → Detail Normal (or Normal Map if the slot is free). "
+                   if poi else "- Slot: lilToon → Normal Map 2nd. ") + f"Start the strength around {strength:.1f}.",
+                  "- Faces: keep it weak or off; anime face shading gets dirty with normal maps.", ""]
+    if "height" in files:
+        lines += [f"## {Path(files['height']).name}", "- 16-bit height (grey 50 % = flat). Source for other tools "
+                  "(Blender, Substance). It doesn't need to be in Unity; if it is, set sRGB off.", ""]
+    if "packed" in files:
+        lines += [f"## {Path(files['packed']).name}", "- Texture Type: Default. **sRGB (Color Texture): off** (it holds data, "
+                  "not colour). Compression: High Quality (BC7). Crunch: off. Max Size: 1024 is usually plenty.",
+                  "- Poiyomi reads each channel of its mask slots separately (pick R, G, B or A in the slot). "
+                  "lilToon's masks read the red channel only.", ""]
+    lines += ["Mipmaps stay on. Keep every mask and normal map at sRGB off; a mask with sRGB on shifts its values."]
+    return "\n".join(lines) + "\n"
+
+
 def normalize_params(data: dict[str, Any]) -> dict[str, Any]:
     """Validate the Texture page's settings; unknown keys are dropped, missing ones use the tested defaults."""
     p = dict(DEFAULTS)
@@ -212,6 +290,7 @@ class TextureStudio:
         self.sources: dict[str, dict[str, Any]] = {}
         self.run: TextureRun | None = None
         self._files: dict[str, Path] = {}
+        self._tool_lock = threading.Lock()
 
     # -- helper process ------------------------------------------------------------------------------
     def _python(self) -> str:
@@ -280,19 +359,38 @@ class TextureStudio:
         return path
 
     # -- open and tile grid ------------------------------------------------------------------------
+    def _mask_path(self, raw: Any) -> Path | None:
+        raw = str(raw or "").strip().strip('"')
+        if not raw:
+            return None
+        path = Path(os.path.expandvars(os.path.expanduser(raw)))
+        if path.suffix.lower() not in SOURCE_EXTS | {".jpg", ".jpeg", ".bmp"}:
+            raise TextureError("Use a PNG (or another picture) for the mask: white = skin, black = keep as it is.", "invalid")
+        if not path.is_file():
+            raise TextureError(f"Atelier can't find the mask {path}.", "invalid")
+        return path
+
     def open(self, body: dict[str, Any]) -> dict[str, Any]:
         path = self._resolve_source(body)
-        key = self._key(path)
+        mask = self._mask_path(body.get("mask"))
+        src_key = self._key(path)
+        mask_key = self._key(mask) if mask else ""
+        key = hashlib.sha1(f"{src_key}|{mask_key}".encode()).hexdigest()[:16] if mask else src_key
         work = self.root / key
-        info = self.worker("prepare", {"src": str(path), "work": str(work), "stamp": key}, timeout=900)
-        if not info.get("alpha"):
-            info["note"] = "This picture has no transparency, so the whole picture counts as one island."
-        src = {"key": key, "path": str(path), "name": path.name, "work": str(work), **{
-            k: info.get(k) for k in ("width", "height", "cover", "islands", "alpha", "note")}}
+        info = self.worker("prepare", {"src": str(path), "work": str(work), "stamp": key,
+                                       **({"mask": str(mask)} if mask else {})}, timeout=900)
+        if not info.get("alpha") and not mask:
+            info["note"] = ("This picture has no transparency, so the whole picture counts as one island. "
+                            "Make a skin mask so the eyes, mouth and other parts stay as they are.")
+        src = {"key": key, "src_key": src_key, "mask_key": mask_key, "path": str(path), "name": path.name,
+               "work": str(work), "mask": str(mask) if mask else "", "mask_name": mask.name if mask else "",
+               **{k: info.get(k) for k in ("width", "height", "cover", "islands", "alpha", "masked", "note")}}
         with self._lock:
             self.sources[key] = src
         self._prune_work(keep=key)
         src["preview"] = self.token(work / "preview.png")
+        if mask:
+            src["mask_preview"] = self.token(work / "mask_preview.png")
         src["versions"] = self.versions(str(path))
         src["save_folder"] = str(self.save_folder(path))
         return src
@@ -302,8 +400,10 @@ class TextureStudio:
             src = self.sources.get(key)
         if not src:
             raise TextureError("Open the atlas again (Atelier restarted since).", "reopen")
-        if not Path(src["path"]).is_file() or self._key(Path(src["path"])) != key:
+        if not Path(src["path"]).is_file() or self._key(Path(src["path"])) != src.get("src_key", key):
             raise TextureError("The atlas changed on disk since it was opened. Open it again.", "reopen")
+        if src.get("mask") and (not Path(src["mask"]).is_file() or self._key(Path(src["mask"])) != src["mask_key"]):
+            raise TextureError("The skin mask changed on disk since it was opened. Open the atlas again.", "reopen")
         return src
 
     def grid(self, key: str, tile: int, overlap: int, min_cover: float) -> dict[str, Any]:
@@ -539,7 +639,7 @@ class TextureStudio:
             res = self.worker("blend", {
                 "src": str(path), "work": src["work"], "tile": run.tile, "overlap": run.overlap, "results": results,
                 "detail_sigma": p["detail_sigma"], "min_island": p["min_island"], "clean_specks": p["clean_specks"],
-                "out": str(out),
+                "masked": bool(src.get("masked")), "out": str(out),
                 "before_after": str(before_after), "preview": str(Path(src["work"]) / "result.png")}, timeout=1800)
             stats = res.get("stats") or {}
             check = Path(f"{stem}_check.md")
@@ -547,6 +647,7 @@ class TextureStudio:
             sidecar = {
                 "app": f"Atelier {__version__}", "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "source": str(path), "source_name": path.name, "size": [src["width"], src["height"]],
+                "skin_mask": src.get("mask") or None,
                 "model": p["model"], "loras": p["loras"], "sampler": p["sampler"], "scheduler": p["scheduler"],
                 "steps": p["steps"], "cfg": p["cfg"], "denoise": p["denoise"], "seed": p["seed"], "clip_skip": 1,
                 "controlnet": {"name": p["controlnet"], "strength": p["cn_strength"], "start": p["cn_start"],
@@ -599,6 +700,167 @@ class TextureStudio:
             except OSError:
                 continue
 
+    # -- skin mask, maps, packing, seam --------------------------------------------------------------
+    def _num(self, body: dict[str, Any], key: str, default: float, lo: float, hi: float) -> float:
+        try:
+            return clamp(float(body.get(key, default)), lo, hi)
+        except (TypeError, ValueError):
+            return default
+
+    def _tool(self, cmd: str, payload: dict[str, Any], timeout: float = 900) -> dict[str, Any]:
+        if not self._tool_lock.acquire(blocking=False):
+            raise TextureError("Another map job is still running. Wait for it to finish.", "busy")
+        try:
+            return self.worker(cmd, payload, timeout=timeout)
+        finally:
+            self._tool_lock.release()
+
+    def make_mask(self, body: dict[str, Any]) -> dict[str, Any]:
+        src = self.source(str(body.get("source") or ""))
+        pts = body.get("points") or []
+        try:
+            points = [[int(round(float(x))), int(round(float(y)))] for x, y in pts][:32]
+        except (TypeError, ValueError) as exc:
+            raise TextureError("The clicked points aren't valid.", "invalid") from exc
+        if not points:
+            raise TextureError("Click the skin at least once.", "invalid")
+        work = Path(src["work"])
+        draft, preview = work / "mask_draft.png", work / "mask_draft_preview.png"
+        out = self._tool("mask_color", {
+            "src": src["path"], "points": points, "out": str(draft), "preview": str(preview),
+            "tolerance": self._num(body, "tolerance", 12, 1, 60), "connected": bool(body.get("connected", True)),
+            "grow": int(self._num(body, "grow", 0, -64, 64)), "holes": int(self._num(body, "holes", 0, 0, 10_000_000))})
+        return {"cover": out["cover"], "preview": self.token(preview), "seconds": out.get("seconds")}
+
+    def save_mask(self, body: dict[str, Any]) -> dict[str, Any]:
+        src = self.source(str(body.get("source") or ""))
+        draft = Path(src["work"]) / "mask_draft.png"
+        if not draft.is_file():
+            raise TextureError("Make the mask first.", "invalid")
+        path = Path(src["path"])
+        out = next_free(self.save_folder(path), f"{_VERSION.sub('', path.stem)}_skinmask")
+        shutil.copyfile(draft, out)
+        opened = self.open({"path": str(path), "mask": str(out)})
+        opened["saved_mask"] = str(out)
+        return opened
+
+    def _image_path(self, raw: Any, what: str) -> Path:
+        path = self._mask_path(raw)
+        if path is None:
+            raise TextureError(f"Choose {what}.", "invalid")
+        return path
+
+    def _from(self, src: dict[str, Any], body: dict[str, Any]) -> Path:
+        """The albedo to work from: the open atlas, or one of its saved versions."""
+        raw = str(body.get("from") or "").strip()
+        if not raw or raw == src["path"]:
+            return Path(src["path"])
+        allowed = {v["path"] for v in self.versions(src["path"])}
+        if raw not in allowed:
+            raise TextureError("Pick the atlas or one of its saved versions.", "invalid")
+        return Path(raw)
+
+    def maps(self, body: dict[str, Any]) -> dict[str, Any]:
+        src = self.source(str(body.get("source") or ""))
+        base_path = self._from(src, body)
+        preset = MAP_PRESETS.get(str(body.get("preset") or ""), {})
+        cfg = {**MAP_DEFAULTS, **{k: v for k, v in preset.items()}, **body}
+        sizes = {0, 512, 1024, 2048, 4096, 8192}
+        albedo_size = int(cfg.get("albedo_size") or 0)
+        maps_size = int(cfg.get("maps_size") or 0)
+        if albedo_size not in sizes or maps_size not in sizes:
+            raise TextureError("Sizes are 512, 1024, 2048, 4096 or 8192 (or 0 for the picture's own size).", "invalid")
+        want_albedo, want_normal, want_height = bool(cfg.get("albedo")), bool(cfg.get("normal")), bool(cfg.get("height"))
+        if not (want_albedo or want_normal or want_height):
+            raise TextureError("Tick at least one map to make.", "invalid")
+        strength = self._num(cfg, "strength", 0.4, 0, 3)
+        mask = src.get("mask") if cfg.get("use_mask", True) else ""
+        seam = str(self._image_path(cfg["seam_mask"], "the seam mask")) if str(cfg.get("seam_mask") or "").strip() else ""
+        stem = _VERSION.sub("", base_path.stem)
+        folder = next_free_dir(self.save_folder(Path(src["path"])), f"{stem}_maps")
+        common = {"src": str(base_path), "out_dir": str(folder), "stem": stem, "mask": mask or None}
+        files: dict[str, str] = {}
+        info: dict[str, Any] = {}
+        try:
+            if want_albedo:
+                r = self._tool("maps", {**common, "size": albedo_size, "albedo": True, "normal": False, "height": False})
+                files.update(r["files"])
+                info["padded"] = r.get("padded")
+            if want_normal or want_height:
+                r = self._tool("maps", {**common, "size": maps_size, "albedo": False, "normal": want_normal,
+                                        "height": want_height, "strength": strength,
+                                        "radius": self._num(cfg, "radius", 6, 0.5, 64), "invert": bool(cfg.get("invert")),
+                                        "seam_mask": seam or None, "seam_fade": self._num(cfg, "seam_fade", 64, 0, 1024)})
+                files.update(r["files"])
+                info["cover"] = r.get("cover")
+        except TextureError:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        label = preset or {"label": "custom", "shader": "poiyomi", "albedo_size": albedo_size, "maps_size": maps_size}
+        note = unity_note(stem, label, files, strength)
+        (folder / "unity_import.md").write_text(note, encoding="utf-8")
+        write_json_atomic(folder / "maps.json", {"app": f"Atelier {__version__}", "source": str(base_path),
+                                                 "skin_mask": mask or None, "seam_mask": seam or None,
+                                                 "settings": {k: cfg.get(k) for k in MAP_DEFAULTS}, "files": files})
+        return {"folder": str(folder), "folder_token": self.token(folder / "unity_import.md"), "note": note,
+                "files": {k: {"path": v, "name": Path(v).name, "token": self.token(Path(v))} for k, v in files.items()},
+                **info}
+
+    def pack(self, body: dict[str, Any]) -> dict[str, Any]:
+        src = self.source(str(body.get("source") or ""))
+        chans = []
+        for c in (body.get("channels") or [])[:4]:
+            c = c if isinstance(c, dict) else {}
+            path = str(c.get("path") or "").strip()
+            chans.append({"path": str(self._image_path(path, "a picture")) if path else None,
+                          "fill": 0 if str(c.get("fill")) == "0" else 255, "invert": bool(c.get("invert"))})
+        while len(chans) < 4:
+            chans.append({"path": None, "fill": 255, "invert": False})
+        if not any(c["path"] for c in chans):
+            raise TextureError("Choose at least one picture to pack.", "invalid")
+        size = int(self._num(body, "size", 0, 0, 8192))
+        path = Path(src["path"])
+        out = next_free(self.save_folder(path), f"{_VERSION.sub('', path.stem)}_masks")
+        try:
+            r = self._tool("pack", {"channels": chans, "out": str(out), **({"size": [size, size]} if size else {})})
+        except TextureError:
+            out.unlink(missing_ok=True)
+            raise
+        note = unity_note(out.stem, {"label": "packed masks"}, {"packed": str(out)}, 0)
+        out.with_suffix(".md").write_text(note, encoding="utf-8")
+        return {"path": str(out), "name": out.name, "token": self.token(out), "width": r["width"], "height": r["height"],
+                "note": note}
+
+    def seam(self, body: dict[str, Any]) -> dict[str, Any]:
+        src = self.source(str(body.get("source") or ""))
+        base_path = self._from(src, body)
+        ref = self._image_path(body.get("ref"), "the other atlas (the one to match)")
+        band = self._image_path(body.get("band"), "this atlas's seam band")
+        ref_band = self._image_path(body.get("ref_band"), "the other atlas's seam band")
+        path = Path(src["path"])
+        out = next_version(self.save_folder(path), path.stem)
+        stem = out.with_suffix("")
+        before_after = Path(f"{stem}_before_after.png")
+        params = {"reach": self._num(body, "reach", 256, 0, 8192), "strength": self._num(body, "strength", 1, 0, 1),
+                  "contrast": bool(body.get("contrast"))}
+        try:
+            r = self._tool("seam", {"src": str(base_path), "ref": str(ref), "band": str(band), "ref_band": str(ref_band),
+                                    "mask": src.get("mask") if body.get("use_mask", True) else None,
+                                    "out": str(out), "before_after": str(before_after), **params})
+        except TextureError:
+            out.unlink(missing_ok=True)
+            raise
+        stats = r["stats"]
+        write_json_atomic(out.with_suffix(".json"), {
+            "app": f"Atelier {__version__}", "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "kind": "seam_match",
+            "source": str(path), "from": str(base_path), "reference": str(ref), "band": str(band), "ref_band": str(ref_band),
+            "skin_mask": src.get("mask") or None, **params, "check": stats})
+        self._remember_version(out, path, {"mean_de": stats.get("band_de_after")})
+        if self._in_gallery(out):
+            self.app.gallery.invalidate()
+        return {"path": str(out), "name": out.name, "token": self.token(out), "before_after": self.token(before_after),
+                "stats": stats, "versions": self.versions(str(path))}
+
     # -- versions ---------------------------------------------------------------------------------
     def save_folder(self, source: Path) -> Path:
         custom = (getattr(self.app.settings.current, "texture_folder", "") or "").strip()
@@ -649,6 +911,7 @@ class TextureStudio:
         default_model, default_cn = self._default_names()
         return {
             "defaults": DEFAULTS, "strength_warn": STRENGTH_WARN,
+            "map_presets": MAP_PRESETS, "map_defaults": MAP_DEFAULTS,
             "default_model": default_model, "default_controlnet": default_cn,
             "models": models, "controlnets": cns, "loras": [{"name": l["name"], "label": l["label"], "arch": l["arch"]}
                                                            for l in opts["loras"]],
