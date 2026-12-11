@@ -46,6 +46,26 @@ def register(r: Router, app: "App") -> None:
     def seeds(req: Request):
         return call(app.texture.start_seed_check, req.json_object())
 
+    @r.post("/api/texture/mask/make")
+    def mask_make(req: Request):
+        return call(app.texture.make_mask, req.json_object())
+
+    @r.post("/api/texture/mask/save")
+    def mask_save(req: Request):
+        return call(app.texture.save_mask, req.json_object())
+
+    @r.post("/api/texture/maps")
+    def maps(req: Request):
+        return call(app.texture.maps, req.json_object())
+
+    @r.post("/api/texture/pack")
+    def pack(req: Request):
+        return call(app.texture.pack, req.json_object())
+
+    @r.post("/api/texture/seam")
+    def seam(req: Request):
+        return call(app.texture.seam, req.json_object())
+
     @r.post("/api/texture/cancel")
     def cancel(_req: Request):
         return app.texture.cancel()
