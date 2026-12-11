@@ -827,6 +827,22 @@ class TextureTests(unittest.TestCase):
             self.assertEqual(next_version(d, "body_albedo").name, "body_albedo_v03.png")
             self.assertEqual(next_version(d, "body_albedo_v03").name, "body_albedo_v04.png")   # versions of a version
 
+    def test_next_free_and_unity_note(self):
+        from atelier.texture import MAP_PRESETS, next_free, next_free_dir, unity_note
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            self.assertEqual(next_free(d, "face_skinmask").name, "face_skinmask_v01.png")
+            self.assertEqual(next_free(d, "face_skinmask").name, "face_skinmask_v02.png")
+            self.assertEqual(next_free_dir(d, "face_maps").name, "face_maps_v01")
+            self.assertEqual(next_free_dir(d, "face_maps").name, "face_maps_v02")
+        files = {"normal": "x/face_normal.png", "albedo": "x/face_albedo.png"}
+        note = unity_note("face", MAP_PRESETS["poiyomi-body-2k"], files, 0.4)
+        self.assertIn("Texture Type: Normal map", note)
+        self.assertIn("Detail Normal", note)
+        self.assertIn("sRGB (Color Texture): on", note)
+        lil = unity_note("face", MAP_PRESETS["liltoon-body-2k"], {"normal": "x/n.png"}, 0.4)
+        self.assertIn("Normal Map 2nd", lil)
+
 
 @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"), "needs numpy + scipy")
 class TextureWorkerMathTests(unittest.TestCase):
@@ -839,6 +855,52 @@ class TextureWorkerMathTests(unittest.TestCase):
 
     def tearDown(self):
         sys.path.pop(0)
+
+    def test_color_mask_keeps_eyes_out(self):
+        import numpy as np
+        tw = self.tw
+        a = np.zeros((128, 128, 4), np.uint8)
+        a[...] = (200, 150, 120, 255)
+        a[40:60, 40:60, :3] = (20, 20, 30)          # an "eye" inside the skin
+        a[:, 100:, :3] = (200, 150, 120)
+        a[:, 96:100, :3] = (10, 10, 10)             # a dark line cutting off a second skin area
+        m = tw.color_mask(a, [[10, 10]], 10, connected=True)
+        self.assertTrue(m[10, 10] and not m[50, 50])
+        self.assertFalse(m[10, 110])                 # not connected to the click
+        self.assertTrue(tw.color_mask(a, [[10, 10]], 10, connected=False)[10, 110])
+        self.assertTrue(tw.color_mask(a, [[10, 10]], 10, holes=500)[50, 50])      # small hole filled
+        grown = tw.color_mask(a, [[10, 10]], 10, grow=3)
+        self.assertTrue(grown[50, 42] and not grown[50, 50])
+
+    def test_normal_map_convention(self):
+        import numpy as np
+        tw = self.tw
+        yy, xx = np.mgrid[:65, :65]
+        bump = np.exp(-((xx - 32) ** 2 + (yy - 32) ** 2) / 80).astype(np.float32)
+        n = tw.normal_from_height(bump, 1.0).astype(int)
+        self.assertGreater(n[32, 40, 0], 140)        # right side of a bump faces right (red up)
+        self.assertLess(n[32, 24, 0], 116)
+        self.assertGreater(n[24, 32, 1], 140)        # top side faces up: green up (OpenGL / Unity)
+        self.assertLess(n[40, 32, 1], 116)
+        self.assertEqual(tuple(tw.normal_from_height(np.zeros((8, 8), np.float32), 1.0)[4, 4]), (128, 128, 255))
+
+    def test_lab_round_trip(self):
+        import numpy as np
+        rgb = np.random.default_rng(0).integers(0, 256, (64, 3)).astype(np.uint8)
+        back = self.tw.lab_to_rgb(self.tw.lab(rgb[None]))[0].astype(int)
+        self.assertLessEqual(int(np.abs(back - rgb).max()), 1)
+
+    def test_soft_mask_edge(self):
+        import numpy as np
+        tw = self.tw
+        arr = np.full((64, 4096, 4), 100, np.uint8)
+        new = arr.copy()
+        new[..., :3] = 200
+        isl = np.zeros((64, 4096), bool)
+        isl[:, 100:300] = True
+        tw.soften_mask_edge(arr, new, isl)
+        self.assertLess(int(new[10, 101, 0]), 140)   # 1-2 px inside the edge: mostly the original
+        self.assertEqual(int(new[10, 200, 0]), 200)  # deep inside: the full change
 
     def test_tile_starts_and_ramp(self):
         tw = self.tw
