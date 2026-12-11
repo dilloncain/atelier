@@ -83,12 +83,13 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 - **Size**: presets, exact width and height, and swap, in Text to image and Image to image. In Image to image, the crop button matches the source image's shape, and Atelier tells you when the source will be cropped to fit.
 - **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here. Upscale has 1.5×, 2×, 3× and 4× buttons that show the final size.
 - **Hi-res fix**: renders, then upscales and refines, using an upscale model or a fast latent upscale.
-- **ControlNet** (Image to image, and Upscale with *Refine*): add up to four ControlNet models, each with a strength and the part of the steps it guides (*Start* and *End*). They're guided by the source image (for Upscale, by the upscaled picture). A Tile ControlNet keeps the picture's layout while the model adds detail. A ControlNet made for SDXL on an SD 1.5 model, or the other way round, gets a warning. ControlNet models go in ComfyUI's `models\controlnet` folder; the Library finds them (search "controlnet tile").
+- **ControlNet** (Image to image, and Upscale with *Refine*): add up to four ControlNet models (when several share one Civitai title, the list shows their file names), each with a strength and the part of the steps it guides (*Start* and *End*). They're guided by the source image (for Upscale, by the upscaled picture). A Tile ControlNet keeps the picture's layout while the model adds detail. A ControlNet made for SDXL on an SD 1.5 model, or the other way round, gets a warning. ControlNet models go in ComfyUI's `models\controlnet` folder; the Library finds them (search "controlnet tile").
 - **Tiled VAE** (Image to image, and Upscale with *Refine*): encodes and decodes the picture in 512 px pieces, so 6000–8000 px images fit in graphics memory. With it on, Image to image allows sizes up to 8192.
 - **Compare grid**: tries several values of CFG, steps, sampler, LoRA strength and more side by side, all with the same seed.
+- **Reset**: the ↺ button on Size, Upscale, ControlNet, Sampling, Hi-res fix and Compare grid puts that section back to the model's recommended values (or your saved defaults for that model), with Undo. Video's *Advanced* and *Text encoder and VAE* sections have one too.
 - **Generate** with **Ctrl+Enter**. **Esc** stops the current image. The gilt frame around the canvas fills as the image renders. Results collect in the strip below, and each one offers *Reuse settings*, *Vary*, *Image to image*, *Upscale*, *Image to video*, *Image to prompt*, *Krita* and *Lock seed*.
 
-**Prompts from other programs**: a prompt-writing app on your PC can send a prompt straight into Create's (or Video's) prompt box, so you can check it before generating. See [Sending a prompt to Atelier](#sending-a-prompt-to-atelier).
+**Prompts from other programs**: a prompt-writing app on your PC can send a prompt straight into Create's (or Video's, or Texture's) prompt box, so you can check it before generating. See [Sending a prompt to Atelier](#sending-a-prompt-to-atelier).
 
 Every image Atelier makes carries its full settings inside the PNG. *Reuse settings* also reads images made in ComfyUI and A1111-style tools.
 
@@ -119,14 +120,14 @@ The **Video** page (with *Text to video* and *Image to video* tabs) makes short 
 An AI detail pass over a UV **albedo atlas** (a colour texture with a transparent background around the UV islands), for VRChat avatars and other models. It is Sildar's tested island pass, on Atelier's queue:
 
 1. **Open** the atlas: choose it, drop it, or paste its path (use the path for files over 90 MB, such as large 8192 px atlases). Islands are the parts with alpha above 0. The first time, an 8192 px atlas takes about half a minute to read.
-2. The **Tiles** view shows the tile grid: 1024 px tiles overlapping by 256, counting only tiles that islands cover by at least 2 % (the numbers match `island_pass.py`). Click tiles to run only those, or leave none chosen to run all. Nothing runs until you press **Run**.
+2. The **Tiles** view shows the tile grid: 1024 px tiles overlapping by 256, counting only tiles that islands cover by at least 2 % (the numbers match `island_pass.py`). Every tile starts chosen: click a tile to leave it out, **None** to clear the choice and pick a few, **All** to choose them all again. The **512 / 768 / 1024 / 1536** buttons change the tile size (the overlap follows as a quarter); the tile numbers change with it. Nothing runs until you press **Run**.
 3. Each tile runs as Image to image with a Tile ControlNet. The empty background is filled with the nearest island colour first, so the AI never sees black edges.
 4. The tiles are blended back with feathered edges, **only inside the islands**. Alpha, everything outside the islands and every tile you didn't run stay exactly as they were, pixel for pixel. A tile that fails stays as it was, and the page says which.
 5. The result is saved as a **new version**: `<atlas>_v01.png`, `_v02.png`… It never overwrites anything, and never touches the source. Next to it go a `.json` with every setting and the seed, a `_check.md` with the colour shift (ΔE) overall, per island and per tile, and a `_before_after.png`. The **Result** view has a before/after slider and the same numbers; *Versions of this atlas* lists earlier versions.
 
 **Seed check**: drag a square onto a typical patch of skin, run 2–8 seeds on just that crop, and click the one you like. The full pass then uses it on every tile.
 
-The tested defaults: `prefect_illustrious_v8.fp16` with `noob-sdxl-controlnet-tile.fp16` at 0.7 (from 0 to 0.8 of the steps), strength (denoise) 0.25, Euler A / normal, 25 steps, CFG 5.5, seed 12345, and the skin-albedo prompt and negative. Above 0.40 strength a note warns that the AI starts inventing shapes. *Advanced* has the sampler, steps, CFG, LoRAs, **Keep fine detail only** (a high pass: at 3, only AI detail smaller than about 9 px is kept; colour and soft shading stay from the original) and **Skip islands under** (for example 1000000 px on an 8192 atlas leaves hands, feet and nails alone). *Back to the tested defaults* restores them. The Texture page has its own profiles.
+The tested defaults: `prefect_illustrious_v8.fp16` with `noob-sdxl-controlnet-tile.fp16` at 0.7 (from 0 to 0.8 of the steps), strength (denoise) 0.25, Euler A / normal, 25 steps, CFG 5.5, seed 12345, and the skin-albedo prompt and negative. Above 0.40 strength a note warns that the AI starts inventing shapes. *Advanced* has the sampler, steps, CFG, LoRAs, **Keep fine detail only** (a high pass: at 3, only AI detail smaller than about 9 px is kept; colour and soft shading stay from the original) and **Skip islands under** (for example 1000000 px on an 8192 atlas leaves hands, feet and nails alone). *Back to the tested defaults* restores them all; the ↺ button on a section (prompt, strength and seed, advanced, tile size) resets just that section, with Undo. **Clean up specks** (on by default) puts the source pixels back on tiny isolated spots the AI changed a lot, such as white dots on skin; `_check.md` counts them, lists the islands skipped by *Skip islands under* with where they are, and flags tiles whose colour shift is above 3. The Texture page has its own profiles, and other programs can send it a prompt (`"target": "texture"`, see below).
 
 Versions are saved next to the atlas, or in the folder set under **Settings → Generation → Where texture versions are saved**. An uploaded atlas saves to `<ComfyUI>\output\atelier\textures\`, where the Gallery shows it. The pixel work runs in a helper using ComfyUI's own Python (numpy, Pillow and scipy come with ComfyUI). Atelier makes albedo detail only: normal, AO and roughness maps are better baked or derived in Blender.
 
@@ -232,7 +233,7 @@ Content-Type: application/json
 |---|---|
 | `positive` (or `prompt`) | The prompt. Required unless `negative` is given. |
 | `negative` | The negative prompt. Leave it out to keep the current one. |
-| `target` | `create` (default), `t2v` (Text to video) or `i2v` (Image to video). |
+| `target` | `create` (default), `t2v` (Text to video), `i2v` (Image to video) or `texture` (the Texture page's Prompt and Negative). |
 | `append` | `true` adds to what's already there instead of replacing it. |
 | `from` | Your app's name, shown in the "Prompt received" message. |
 | `open` | If no Atelier window is open, it opens one and the prompt waits there (default `true`). `false` just leaves the prompt waiting for the next time a window opens (for up to 10 minutes). |
@@ -248,6 +249,20 @@ req = urllib.request.Request("http://127.0.0.1:8190/api/prompt/send", method="PO
     headers={"Content-Type": "application/json", "X-Atelier": "1"})
 print(urllib.request.urlopen(req).read().decode())
 ```
+
+### Running the Texture page from a script
+
+The Texture page's routes work from scripts too. Every request that changes something (every `POST`) needs the `X-Atelier: 1` header; without it Atelier answers 403 "Missing X-Atelier header".
+
+| Route | Body | Reply |
+|---|---|---|
+| `POST /api/texture/open` | `{"path": "D:\\Avatar\\body_albedo.png"}` | `key`, `width`, `height`, `cover`, `islands`, `save_folder` |
+| `POST /api/texture/grid` | `{"source": key, "tile": 1024, "overlap": 256, "min_cover": 0.02}` | `tiles`: `[number, y, x, cover]` |
+| `POST /api/texture/run` | `{"source": key, "settings": {...}, "tiles": [7, 8]}` | the run; an empty `tiles` list runs every tile |
+| `POST /api/texture/seeds` | `{"source": key, "settings": {...}, "box": [x, y, size], "count": 4}` | the seed check |
+| `GET /api/texture/status` | | `defaults`, `default_model`, `default_controlnet`, and `run` (`state`, `version`, `stats`) |
+
+`settings` can be empty or partial: anything left out uses the tested defaults, and an empty `model` or `controlnet` uses `default_model` / `default_controlnet` (found by file name, also in subfolders). Poll `/api/texture/status` until `run.state` is `done` or `error`.
 
 C# example:
 

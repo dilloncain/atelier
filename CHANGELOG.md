@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.7.1 — 2026-12-11
+
+From Sildar's tests of the Texture page on a 4096 px atlas. Thanks!
+
+### Fixed
+- **All and None on the tile grid did the same thing.** Every tile now starts chosen; *All* chooses every tile, *None* clears the choice, and Run says "Choose at least one tile" until you pick some.
+- **The ControlNet list showed the same name for different models** (Tile, Depth, Lineart and Normal from one Civitai page all read "ControlNetXL (CNXL)"). When a name isn't unique the file name is shown, in Create and on the Texture page.
+- **A Texture run from a script failed with "Choose a model first"** when `model` was empty. An empty model or ControlNet now uses the tested default. The defaults are also found when they sit in a subfolder of `checkpoints` or `controlnet`, which could leave another model selected.
+- **Show in folder opened Explorer behind the browser.** Atelier now brings the Explorer window to the front.
+
+### New
+- **Reset buttons**: the ↺ on a section puts just that section back to its defaults, with Undo. In Create: Size, Upscale, ControlNet, Sampling, Hi-res fix and Compare grid (to the model's recommended values or your saved defaults). On Video: Advanced, and Text encoder and VAE. On Texture: prompt, strength and seed, advanced, and tile size.
+- **Texture**: tile size buttons (512, 768, 1024, 1536; the overlap follows as a quarter), **Clean up specks** (on by default: tiny isolated spots the AI changed a lot get the source pixels back), and `_check.md` now lists the islands skipped by *Skip islands under* with where they are, counts the specks, and flags tiles with a colour shift above 3. Prompt and Negative now come first in the panel.
+- Other programs can send a prompt to the Texture page: `POST /api/prompt/send` with `"target": "texture"` (PromptSmith already does). The README now documents the Texture routes for scripts and the `X-Atelier: 1` header.
+
 ## 1.7.0 — 2026-12-11
 
 ### New
