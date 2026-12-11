@@ -133,6 +133,52 @@ def blend_into(arr: "np.ndarray", filled: "np.ndarray", isl: "np.ndarray", resul
     return new
 
 
+def speck_area(height: int, width: int) -> int:
+    """Largest spot (in px) that counts as a speck: about 150 px on a 4096² atlas, scaled with the atlas."""
+    return max(16, round(150 * height * width / 4096 ** 2))
+
+
+def remove_specks(arr: "np.ndarray", new: "np.ndarray", threshold: float = 15.0, max_area: int | None = None,
+                  strip: int = STRIP) -> dict:
+    """Put back the source pixels of tiny isolated spots the AI changed a lot (white dots on skin).
+
+    A speck is a connected spot where the colour moved by more than ``threshold`` ΔE and that covers at most
+    ``max_area`` pixels; it and a 2 px ring around it get the source pixels back. Bigger changes are left alone.
+    Changes ``new`` in place and returns {"count", "px"}.
+    """
+    h, w = new.shape[:2]
+    max_area = max_area or speck_area(h, w)
+    hot = np.zeros((h, w), bool)
+    for r0 in range(0, h, strip):
+        r1 = min(h, r0 + strip)
+        changed = np.any(arr[r0:r1, :, :3] != new[r0:r1, :, :3], axis=-1)
+        if not changed.any():
+            continue
+        de = np.linalg.norm(lab(new[r0:r1, :, :3][changed]) - lab(arr[r0:r1, :, :3][changed]), axis=-1)
+        part = hot[r0:r1]
+        part[changed] = de > threshold
+    if not hot.any():
+        return {"count": 0, "px": 0}
+    labels, n = ndimage.label(hot, structure=np.ones((3, 3), bool))
+    sizes = np.bincount(labels.ravel())
+    small = sizes <= max_area
+    small[0] = False
+    if not small.any():
+        return {"count": 0, "px": 0}
+    count = int(small.sum())
+    mask = np.zeros((h, w), bool)
+    for i, sl in enumerate(ndimage.find_objects(labels), 1):
+        if sl is None or not small[i]:
+            continue
+        y0, y1 = max(0, sl[0].start - 3), min(h, sl[0].stop + 3)
+        x0, x1 = max(0, sl[1].start - 3), min(w, sl[1].stop + 3)
+        local = ndimage.binary_dilation(labels[y0:y1, x0:x1] == i, iterations=2)
+        mask[y0:y1, x0:x1] |= local
+    mask &= np.any(arr[..., :3] != new[..., :3], axis=-1)     # only pixels the pass changed
+    new[..., :3][mask] = arr[..., :3][mask]
+    return {"count": count, "px": int(mask.sum())}
+
+
 # -- commands ------------------------------------------------------------------------------------------
 def _load_rgba(path: str) -> "np.ndarray":
     with Image.open(path) as im:
@@ -248,6 +294,7 @@ def cmd_blend(req: dict) -> dict:
         changed_islands = [int(big.sum()), int(n_full)]
         del labels
     new = blend_into(arr, filled, isl, results, tile, overlap, float(req.get("detail_sigma") or 0), keep_mask)
+    specks = remove_specks(arr, new) if req.get("clean_specks", True) else None
     _save_png(new, req["out"], "RGBA")
 
     # check sheet: colour shift (CIE ΔE) on a quarter-size copy, overall and per island
@@ -270,6 +317,16 @@ def cmd_blend(req: dict) -> dict:
         per_island.append({"island": i, "px": int(sel.sum()), "de": round(float(de[sel].mean()), 2),
                            "dl": round(float((lab1[..., 0] - lab0[..., 0])[sel].mean()), 2),
                            "db": round(float((lab1[..., 2] - lab0[..., 2])[sel].mean()), 2)})
+    skipped = []
+    if keep_mask is not None:
+        k4 = keep_mask[::4, ::4]
+        for i, sl in enumerate(ndimage.find_objects(labels4), 1):
+            if sl is None:
+                continue
+            sel = labels4[sl] == i
+            if not (k4[sl] & sel).any():
+                skipped.append({"island": i, "px": int(sel.sum()),
+                                "x": int((sl[1].start + sl[1].stop) * 2), "y": int((sl[0].start + sl[0].stop) * 2)})
     per_tile = []
     for r in req["results"]:
         y4, x4, t4 = int(r["y"]) // 4, int(r["x"]) // 4, tile // 4
@@ -279,7 +336,7 @@ def cmd_blend(req: dict) -> dict:
     stats = {"mean_de": round(float(de[m4].mean()), 2) if m4.any() else 0.0,
              "p95_de": round(float(np.percentile(de[m4], 95)), 2) if m4.any() else 0.0,
              "changed_px_quarter": int(changed4.sum()), "islands": per_island, "tiles": per_tile,
-             "changed_islands": changed_islands}
+             "changed_islands": changed_islands, "skipped_islands": skipped, "specks": specks}
     side = Image.new("RGB", (2048, 1024))
     side.paste(Image.fromarray(np.ascontiguousarray(arr[..., :3])).resize((1024, 1024), Image.LANCZOS), (0, 0))
     side.paste(Image.fromarray(np.ascontiguousarray(new[..., :3])).resize((1024, 1024), Image.LANCZOS), (1024, 0))
