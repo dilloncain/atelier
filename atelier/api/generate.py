@@ -542,13 +542,13 @@ def _inbox_item(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_recipe(item: dict[str, Any]) -> dict[str, Any]:
-    """A profile (called a recipe before 1.5): a named set of Create or Video settings."""
+    """A profile (called a recipe before 1.5): a named set of Create, Video or Texture settings."""
     name = str(item.get("name") or "").strip()
     if not name:
         raise ValueError("Give the profile a name")
     if not isinstance(item.get("request"), dict):
         raise ValueError("A profile needs settings")
-    kind = item.get("kind") if item.get("kind") in ("image", "video") else "image"
+    kind = item.get("kind") if item.get("kind") in ("image", "video", "texture") else "image"
     keep = {k: item[k] for k in ("id", "request") if k in item}
     return {**keep, "name": name[:80], "kind": kind, "include_prompt": item.get("include_prompt", True) is not False}
 

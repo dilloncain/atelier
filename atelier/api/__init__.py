@@ -11,9 +11,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def build_router(app: "App") -> Router:
-    from . import core, describe, gallery, generate, locate, models, update, video
+    from . import core, describe, gallery, generate, locate, models, texture, update, video
 
     router = Router()
-    for module in (core, generate, models, gallery, describe, locate, update, video):
+    for module in (core, generate, models, gallery, describe, locate, update, video, texture):
         module.register(router, app)
     return router
