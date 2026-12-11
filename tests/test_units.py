@@ -842,9 +842,15 @@ class TextureWorkerMathTests(unittest.TestCase):
 
     def test_tile_starts_and_ramp(self):
         tw = self.tw
-        self.assertEqual(tw.tile_starts(4096, 1024, 256), [0, 768, 1536, 2304, 3072])
-        self.assertEqual(tw.tile_starts(4000, 1024, 256), [0, 768, 1536, 2304, 2976])     # last one flush with the edge
+        self.assertEqual(tw.tile_starts(4096, 1024, 256), [0, 768, 1536, 2304, 3072])     # divides: same as island_pass.py
+        self.assertEqual(tw.tile_starts(4000, 1024, 256), [0, 744, 1488, 2232, 2976])     # evenly spread to the edge
         self.assertEqual(tw.tile_starts(1024, 1024, 256), [0])
+        for size, tile, overlap in ((4096, 768, 192), (4096, 512, 128), (2048, 768, 192), (4096, 1536, 384), (3000, 1024, 256)):
+            st = tw.tile_starts(size, tile, overlap)
+            steps = [b - a for a, b in zip(st, st[1:], strict=False)]
+            self.assertEqual((st[0], st[-1] + tile), (0, size))
+            self.assertLessEqual(max(steps) - min(steps), 8, (size, tile, steps))        # even: no bunched last tile
+            self.assertLessEqual(max(steps), tile - overlap, (size, tile))                 # overlap never shrinks
         self.assertEqual(tw.effective_tile(1024, 700, 900), 696)
         r = tw.ramp(1024, 256)
         self.assertAlmostEqual(float(r[512, 512]), 1.0)
