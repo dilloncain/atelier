@@ -39,12 +39,19 @@ STRIP = 512
 
 # -- maths shared with the tests ------------------------------------------------------------------------
 def tile_starts(size: int, tile: int, overlap: int) -> list[int]:
-    """Tile origins along one side: a regular step, plus one flush with the far edge."""
-    step = tile - overlap
-    s = list(range(0, max(size - tile, 0) + 1, step))
-    if s[-1] + tile < size:
-        s.append(size - tile)
-    return s
+    """Tile origins along one side, spread evenly from edge to edge.
+
+    island_pass.py stepped by ``tile - overlap`` and pushed the last tile flush with the far edge, so when the
+    sizes didn't divide (768 px tiles on a 4096 atlas) the last row and column bunched up. Here the same number
+    of tiles is spaced evenly (on an 8 px grid), so every overlap is at least ``overlap``. When the step divides
+    the atlas (1024 / 256 on 4096) the positions are the same as before.
+    """
+    if size <= tile:
+        return [0]
+    span = size - tile
+    n = -(-span // (tile - overlap))                       # steps needed, rounded up
+    starts = [min(span, round(i * span / n / 8) * 8) for i in range(n)] + [span]
+    return sorted(set(starts))
 
 
 def ramp(tile: int, overlap: int) -> "np.ndarray":
