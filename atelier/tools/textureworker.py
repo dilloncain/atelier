@@ -11,6 +11,14 @@ Commands
   crop     write one square crop (for the seed check)
   blend    feather the finished tiles back in, only inside the islands; alpha and every other pixel unchanged;
            optional fine-detail-only (high pass) and skip-small-islands; check sheet and before/after picture
+  mask_color  a skin mask from clicked colours (ΔE tolerance, connected to the clicks, grow/shrink, fill holes)
+  maps     detail height (16-bit) and normal map (OpenGL / Unity) from an albedo, faded at mask edges and seams;
+           optional padded albedo; resized for Unity presets
+  pack     up to four grey maps packed into one RGBA mask texture
+  seam     match the colour of one atlas to another along a seam (mean Lab shift, fading away from the seam)
+
+A skin mask (white = change, black = keep) can replace or narrow the alpha islands, for opaque atlases where
+the face, eyes and mouth share one picture.
 
 The behaviour follows Sildar's island_pass.py (tested 2026-12-05). The blend runs in horizontal strips so an
 8192 px atlas needs a few hundred MB instead of several GB; the result is identical to the whole-image maths.
@@ -35,6 +43,7 @@ except Exception as exc:  # pragma: no cover - environment dependent
 Image.MAX_IMAGE_PIXELS = 1 << 30   # 16k × 16k atlases are fine; Pillow's bomb check would refuse 8192²+
 PREVIEW = 2048
 STRIP = 512
+DETAIL_FLOOR = 4.0     # L* units: the smallest detail range the Maps tab stretches to full strength
 
 
 # -- maths shared with the tests ------------------------------------------------------------------------
@@ -186,6 +195,140 @@ def remove_specks(arr: "np.ndarray", new: "np.ndarray", threshold: float = 15.0,
     return {"count": count, "px": int(mask.sum())}
 
 
+def mask_edge_px(width: int) -> int:
+    """How far changes fade out towards a skin-mask edge: 6 px on a 4096 atlas."""
+    return max(2, round(6 * width / 4096))
+
+
+def soften_mask_edge(arr: "np.ndarray", new: "np.ndarray", isl: "np.ndarray") -> None:
+    """Fade the change to nothing at a skin-mask edge, so eyes, lips and lines next to the skin get no seam."""
+    reach = mask_edge_px(isl.shape[1])
+    for r0 in range(0, isl.shape[0], STRIP):
+        r1 = min(isl.shape[0], r0 + STRIP)
+        p0, p1 = max(0, r0 - reach - 1), min(isl.shape[0], r1 + reach + 1)
+        d = ndimage.distance_transform_edt(isl[p0:p1])[r0 - p0:r1 - p0]
+        k = np.clip(d / reach, 0, 1).astype(np.float32)
+        edge = (k > 0) & (k < 1)
+        if not edge.any():
+            continue
+        a = arr[r0:r1, :, :3][edge].astype(np.float32)
+        b = new[r0:r1, :, :3][edge].astype(np.float32)
+        part = new[r0:r1, :, :3]
+        part[edge] = np.clip(np.round(a + (b - a) * k[edge][:, None]), 0, 255).astype(np.uint8)
+
+
+def load_mask(path: str, size: tuple[int, int]) -> "np.ndarray":
+    """A grey mask (uint8) at ``size`` (w, h). Colour pictures use their brightness; alpha-only masks use alpha."""
+    with Image.open(path) as im:
+        if "A" in im.getbands():
+            grey = im.convert("L")
+            lo, hi = grey.getextrema()
+            g = im.getchannel("A") if lo == hi else grey      # a flat colour with alpha: the alpha is the mask
+        else:
+            g = im.convert("L")
+        if g.size != size:
+            g = g.resize(size, Image.BILINEAR)
+        return np.asarray(g).copy()
+
+
+def mask_overlay(arr: "np.ndarray", mask: "np.ndarray") -> "np.ndarray":
+    """The atlas with everything outside the mask darkened and tinted, for previews."""
+    rgb = arr[..., :3]
+    out = rgb.copy()
+    off = ~mask
+    out[off] = (rgb[off].astype(np.uint16) * 3 // 10 + np.array([60, 10, 30], np.uint16)).clip(0, 255).astype(np.uint8)
+    return out
+
+
+def lab_to_rgb(lab_: "np.ndarray") -> "np.ndarray":
+    fy = (lab_[..., 0] + 16) / 116
+    fx = fy + lab_[..., 1] / 500
+    fz = fy - lab_[..., 2] / 200
+    f = np.stack([fx, fy, fz], -1)
+    x = np.where(f > 0.206893, f ** 3, (f - 16 / 116) / 7.787) * np.array([0.9505, 1, 1.089], np.float32)
+    m = np.array([[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]], np.float32)
+    a = np.clip(x @ m.T, 0, 1)
+    a = np.where(a > 0.0031308, 1.055 * a ** (1 / 2.4) - 0.055, 12.92 * a)
+    return np.clip(np.round(a * 255), 0, 255).astype(np.uint8)
+
+
+def color_mask(arr: "np.ndarray", points: list, tolerance: float, connected: bool = True, grow: int = 0,
+               holes: int = 0) -> "np.ndarray":
+    """Pixels whose colour is within ``tolerance`` ΔE of any clicked colour (5×5 average around each click)."""
+    h, w = arr.shape[:2]
+    seeds = []
+    for x, y in points:
+        x, y = int(min(max(x, 0), w - 1)), int(min(max(y, 0), h - 1))
+        patch = arr[max(0, y - 2):y + 3, max(0, x - 2):x + 3, :3].reshape(-1, 3)
+        seeds.append(lab(patch[None]).reshape(-1, 3).mean(0))
+    seeds_a = np.array(seeds, np.float32)
+    mask = np.zeros((h, w), bool)
+    for r0 in range(0, h, STRIP):
+        part = lab(arr[r0:r0 + STRIP, :, :3])
+        best = np.full(part.shape[:2], np.inf, np.float32)
+        for c in seeds_a:
+            best = np.minimum(best, np.linalg.norm(part - c, axis=-1))
+        mask[r0:r0 + STRIP] = best <= tolerance
+    mask &= arr[..., 3] > 0
+    if connected and points:
+        labels, _ = ndimage.label(mask, structure=np.ones((3, 3), bool))
+        keep = {int(labels[int(min(max(y, 0), h - 1)), int(min(max(x, 0), w - 1))]) for x, y in points} - {0}
+        mask = np.isin(labels, list(keep)) if keep else mask
+        del labels
+    if holes > 0:
+        lab_h, n = ndimage.label(~mask)
+        if n:
+            sizes = np.bincount(lab_h.ravel())
+            small = sizes <= holes
+            small[0] = False
+            border = set(np.unique(np.concatenate([lab_h[0], lab_h[-1], lab_h[:, 0], lab_h[:, -1]])).tolist())
+            for b in border:
+                small[b] = False
+            mask |= small[lab_h]
+        del lab_h
+    if grow > 0:
+        mask = ndimage.distance_transform_edt(~mask) <= grow
+    elif grow < 0:
+        mask = ndimage.distance_transform_edt(mask) > -grow
+    return mask & (arr[..., 3] > 0)
+
+
+def detail_height(rgb: "np.ndarray", radius: float, invert: bool = False, lines: float = 4.0) -> "np.ndarray":
+    """Fine detail of the albedo's lightness as height (0 = flat): a high pass, no AI.
+
+    Painted features (whiskers, eyelids, brows, outlines) differ strongly from their surroundings; they would
+    become embossed ridges, so detail is faded out where lightness jumps more than ``lines`` + 6 L* units.
+    """
+    L = lab(rgb)[..., 0]
+    r = max(radius, 0.5)
+    hp = ndimage.gaussian_filter(L, 0.6) - ndimage.gaussian_filter(L, r)
+    if lines > 0:
+        dev = np.abs(L - ndimage.gaussian_filter(L, 3 * r))
+        feat = np.clip((dev - lines) / 6.0, 0, 1)
+        feat = np.clip(ndimage.gaussian_filter(ndimage.maximum_filter(feat, size=int(2 * r) | 1), r) * 1.5, 0, 1)
+        hp *= 1.0 - feat
+    if invert:
+        hp = -hp
+    return hp.astype(np.float32)
+
+
+def normal_from_height(height: "np.ndarray", strength: float) -> "np.ndarray":
+    """Tangent-space normal map, OpenGL / Unity convention (green = up), as uint8 RGB."""
+    k = 4.0 * strength
+    dx = ndimage.sobel(height, axis=1) / 8.0
+    dy = ndimage.sobel(height, axis=0) / 8.0
+    n = np.stack([-k * dx, k * dy, np.ones_like(height)], -1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return np.clip(np.round((n * 0.5 + 0.5) * 255), 0, 255).astype(np.uint8)
+
+
+def fade_from(mask: "np.ndarray", reach: float) -> "np.ndarray":
+    """1 far from the white area of ``mask``, falling to 0 on it (linear over ``reach`` px)."""
+    if reach <= 0 or not mask.any():
+        return np.ones(mask.shape, np.float32)
+    return np.clip(ndimage.distance_transform_edt(~mask) / reach, 0, 1).astype(np.float32)
+
+
 # -- commands ------------------------------------------------------------------------------------------
 def _load_rgba(path: str) -> "np.ndarray":
     with Image.open(path) as im:
@@ -223,6 +366,13 @@ def cmd_prepare(req: dict) -> dict:
         arr = np.asarray(im.convert("RGBA")).copy()
     h, w = arr.shape[:2]
     isl = arr[..., 3] > 0
+    opaque = bool(isl.all())
+    masked = False
+    if req.get("mask"):
+        isl &= load_mask(req["mask"], (w, h)) >= 128
+        masked = True
+        if not isl.any():
+            return {"ok": False, "error": "The skin mask is empty (all black) where the picture is visible."}
     cover = float(isl.mean())
     if not isl.any():
         return {"ok": False, "error": "This picture is fully transparent: there are no UV islands to work on."}
@@ -236,9 +386,11 @@ def cmd_prepare(req: dict) -> dict:
     np.save(os.path.join(work, "island.npy"), isl)
     np.save(os.path.join(work, "filled.npy"), np.ascontiguousarray(filled))
     _preview(arr, os.path.join(work, "preview.png"))
+    if masked:
+        _preview(mask_overlay(arr, isl), os.path.join(work, "mask_preview.png"))
     _, islands = ndimage.label(isl[::4, ::4])
     meta = {"stamp": stamp, "width": w, "height": h, "cover": round(cover, 4), "islands": int(islands),
-            "alpha": bool(had_alpha), "seconds": round(time.time() - t0, 1)}
+            "alpha": bool(had_alpha) and not opaque, "masked": masked, "seconds": round(time.time() - t0, 1)}
     with open(meta_path, "w", encoding="utf-8") as fh:
         json.dump(meta, fh)
     return {"ok": True, **meta, "cached": False}
@@ -301,6 +453,8 @@ def cmd_blend(req: dict) -> dict:
         changed_islands = [int(big.sum()), int(n_full)]
         del labels
     new = blend_into(arr, filled, isl, results, tile, overlap, float(req.get("detail_sigma") or 0), keep_mask)
+    if req.get("masked"):
+        soften_mask_edge(arr, new, isl)
     specks = remove_specks(arr, new) if req.get("clean_specks", True) else None
     _save_png(new, req["out"], "RGBA")
 
@@ -353,7 +507,149 @@ def cmd_blend(req: dict) -> dict:
     return {"ok": True, "stats": stats, "seconds": round(time.time() - t0, 1)}
 
 
-COMMANDS = {"prepare": cmd_prepare, "tiles": cmd_tiles, "cut": cmd_cut, "crop": cmd_crop, "blend": cmd_blend}
+def cmd_mask_color(req: dict) -> dict:
+    t0 = time.time()
+    arr = _load_rgba(req["src"])
+    if not req.get("points"):
+        return {"ok": False, "error": "Click the skin at least once."}
+    mask = color_mask(arr, req["points"], float(req.get("tolerance", 12)), bool(req.get("connected", True)),
+                      int(req.get("grow", 0)), int(req.get("holes", 0)))
+    if not mask.any():
+        return {"ok": False, "error": "No pixels matched. Raise the tolerance or click the skin again."}
+    os.makedirs(os.path.dirname(req["out"]), exist_ok=True)
+    _save_png(np.where(mask, 255, 0).astype(np.uint8), req["out"], "L")
+    if req.get("preview"):
+        _preview(mask_overlay(arr, mask), req["preview"])
+    return {"ok": True, "cover": round(float(mask.mean()), 4), "seconds": round(time.time() - t0, 1)}
+
+
+def cmd_maps(req: dict) -> dict:
+    t0 = time.time()
+    with Image.open(req["src"]) as im:
+        had_alpha = "A" in im.getbands() or "transparency" in im.info
+        rgba = im.convert("RGBA")
+        size = int(req.get("size") or 0)
+        if size and size != rgba.width:
+            rgba = rgba.resize((size, round(rgba.height * size / rgba.width)), Image.LANCZOS)
+        arr = np.asarray(rgba).copy()
+    h, w = arr.shape[:2]
+    scale = w / 4096
+    isl = arr[..., 3] > 0
+    has_alpha = had_alpha and not isl.all()
+    if req.get("mask"):
+        isl &= load_mask(req["mask"], (w, h)) >= 128
+    if not isl.any():
+        return {"ok": False, "error": "Nothing to work on: the mask and the picture's alpha don't overlap."}
+    soft = np.clip(ndimage.distance_transform_edt(isl) / mask_edge_px(w), 0, 1).astype(np.float32)
+    if req.get("seam_mask"):
+        soft *= fade_from(load_mask(req["seam_mask"], (w, h)) >= 128, float(req.get("seam_fade", 64)) * scale)
+    os.makedirs(req["out_dir"], exist_ok=True)
+    stem, files = req["stem"], {}
+    if req.get("height", True) or req.get("normal", True):
+        hp = detail_height(arr[..., :3], float(req.get("radius", 6)) * scale, bool(req.get("invert")))
+        # never amplify less than ±4 L*: smooth airbrushed skin stays flat instead of embossing 8-bit banding
+        spread = max(float(np.percentile(np.abs(hp[isl]), 99)), DETAIL_FLOOR)
+        hn = np.clip(hp / spread, -1, 1) * soft
+        del hp
+        if req.get("height", True):
+            path = os.path.join(req["out_dir"], f"{stem}_height.png")
+            tmp = path + ".part"
+            Image.fromarray(np.round((hn * 0.5 + 0.5) * 65535).astype(np.uint16)).save(tmp, "PNG")
+            os.replace(tmp, path)
+            files["height"] = path
+        if req.get("normal", True):
+            path = os.path.join(req["out_dir"], f"{stem}_normal.png")
+            _save_png(normal_from_height(hn, float(req.get("strength", 0.5))), path, "RGB")
+            files["normal"] = path
+    if req.get("albedo"):
+        out = arr.copy()
+        if has_alpha:      # edge padding: the background takes the nearest island colour, alpha unchanged
+            vis = arr[..., 3] > 0
+            idx = ndimage.distance_transform_edt(~vis, return_distances=False, return_indices=True)
+            out[..., :3] = arr[..., :3][idx[0], idx[1]]
+            del idx
+        path = os.path.join(req["out_dir"], f"{stem}_albedo.png")
+        if has_alpha:
+            _save_png(out, path, "RGBA")
+        else:
+            _save_png(np.ascontiguousarray(out[..., :3]), path, "RGB")
+        files["albedo"] = path
+    return {"ok": True, "files": files, "width": w, "height": h, "padded": bool(req.get("albedo") and has_alpha),
+            "cover": round(float(isl.mean()), 4), "seconds": round(time.time() - t0, 1)}
+
+
+def cmd_pack(req: dict) -> dict:
+    chans = req["channels"]
+    size = req.get("size")
+    if not size:
+        for c in chans:
+            if c.get("path"):
+                with Image.open(c["path"]) as im:
+                    size = list(im.size)
+                break
+    if not size:
+        return {"ok": False, "error": "Choose at least one picture to pack."}
+    w, h = int(size[0]), int(size[1])
+    out = np.zeros((h, w, 4), np.uint8)
+    for i, c in enumerate(chans[:4]):
+        g = load_mask(c["path"], (w, h)) if c.get("path") else np.full((h, w), int(c.get("fill", 255)), np.uint8)
+        out[..., i] = 255 - g if c.get("invert") else g
+    os.makedirs(os.path.dirname(req["out"]), exist_ok=True)
+    _save_png(out, req["out"], "RGBA")
+    return {"ok": True, "width": w, "height": h}
+
+
+def _band_lab(arr: "np.ndarray", band: "np.ndarray") -> "np.ndarray":
+    return lab(arr[..., :3][band][None])[0]
+
+
+def cmd_seam(req: dict) -> dict:
+    t0 = time.time()
+    tgt = _load_rgba(req["src"])
+    ref = _load_rgba(req["ref"])
+    h, w = tgt.shape[:2]
+    tb = (load_mask(req["band"], (w, h)) >= 128) & (tgt[..., 3] > 0)
+    rb = (load_mask(req["ref_band"], (ref.shape[1], ref.shape[0])) >= 128) & (ref[..., 3] > 0)
+    if tb.sum() < 50 or rb.sum() < 50:
+        return {"ok": False, "error": "A seam band is empty. Paint the strip next to the seam white on both band masks."}
+    lt, lr = _band_lab(tgt, tb), _band_lab(ref, rb)
+    mt, mr = lt.mean(0), lr.mean(0)
+    st_, sr = lt.std(0) + 1e-3, lr.std(0) + 1e-3
+    contrast = bool(req.get("contrast"))
+    strength = float(req.get("strength", 1.0))
+    reach = float(req.get("reach", 0))
+    region = tgt[..., 3] > 0
+    if req.get("mask"):
+        region &= load_mask(req["mask"], (w, h)) >= 128
+    wgt = (1.0 - fade_from(tb, reach)) if reach > 0 else np.ones((h, w), np.float32)
+    wgt = (wgt * strength * region).astype(np.float32)
+    new = tgt.copy()
+    for r0 in range(0, h, STRIP):
+        r1 = min(h, r0 + STRIP)
+        sel = wgt[r0:r1] > 0.002
+        if not sel.any():
+            continue
+        L = lab(tgt[r0:r1, :, :3][sel][None])[0]
+        moved = (L - mt) * (sr / st_ if contrast else 1.0) + mr
+        k = wgt[r0:r1][sel][:, None]
+        part = new[r0:r1, :, :3]
+        part[sel] = lab_to_rgb((L + (moved - L) * k)[None])[0]
+    after = _band_lab(new, tb).mean(0)
+    _save_png(new, req["out"], "RGBA")
+    if req.get("before_after"):
+        side = Image.new("RGB", (2048, 1024))
+        side.paste(Image.fromarray(np.ascontiguousarray(tgt[..., :3])).resize((1024, 1024), Image.LANCZOS), (0, 0))
+        side.paste(Image.fromarray(np.ascontiguousarray(new[..., :3])).resize((1024, 1024), Image.LANCZOS), (1024, 0))
+        side.save(req["before_after"], "PNG")
+    r2 = lambda v: [round(float(x), 2) for x in v]  # noqa: E731
+    return {"ok": True, "seconds": round(time.time() - t0, 1), "stats": {
+        "band_de_before": round(float(np.linalg.norm(mt - mr)), 2), "band_de_after": round(float(np.linalg.norm(after - mr)), 2),
+        "target_lab": r2(mt), "reference_lab": r2(mr), "after_lab": r2(after),
+        "changed_px": int((wgt > 0.002).sum())}}
+
+
+COMMANDS = {"prepare": cmd_prepare, "tiles": cmd_tiles, "cut": cmd_cut, "crop": cmd_crop, "blend": cmd_blend,
+            "mask_color": cmd_mask_color, "maps": cmd_maps, "pack": cmd_pack, "seam": cmd_seam}
 
 
 def main() -> None:
