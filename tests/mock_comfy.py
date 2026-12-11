@@ -57,6 +57,8 @@ class MockComfy:
         self.interrupted: set[str] = set()
         self.submitted: list[dict] = []
         self.fail_next = False
+        self.tile_transform = None   # tests: callable(input_png, output_png) for Texture tiles; default copies the tile
+        self.fail_tiles: set[str] = set()   # tile file names whose job should fail
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
@@ -93,6 +95,7 @@ class MockComfy:
             "CLIPLoader": {"clip_name": [self._list("text_encoders")], "type": [["lumina2", "sd3", "flux"]]},
             "VAELoader": {"vae_name": [self._list("vae")]},
             "UpscaleModelLoader": {"model_name": [self._list("upscale_models")]},
+            "ControlNetLoader": {"control_net_name": [self._list("controlnet")]},
         }
         known_extra = {"Wan22ImageToVideoLatent", "WanImageToVideo", "CreateVideo", "SaveVideo",
                        "IPAdapterModelLoader", "IPAdapter", "InpaintPreprocessor", "DepthAnythingV2Preprocessor",
@@ -168,7 +171,22 @@ class MockComfy:
                     text = {"prompt": json.dumps(graph)}
                     for k, v in extra.items():
                         text[k] = json.dumps(v)
-                    make_png(self.output / sub / fname, text=text)
+                    tile = next((n_["inputs"]["image"] for n_ in graph.values() if n_["class_type"] == "LoadImage"
+                                 and (n_.get("_meta") or {}).get("title") == "Tile"), None)
+                    (self.output / sub).mkdir(parents=True, exist_ok=True)
+                    if tile and Path(tile).name in self.fail_tiles:
+                        self._broadcast(cid, {"type": "execution_error", "data": {
+                            "prompt_id": pid, "node_type": "KSampler", "exception_message": "out of memory"}})
+                        ok = False
+                        break
+                    if tile:   # Texture tile: the "AI result" is the tile itself, or the test's transform of it
+                        src = self.output.parent / "input" / tile
+                        if self.tile_transform:
+                            self.tile_transform(src, self.output / sub / fname)
+                        else:
+                            (self.output / sub / fname).write_bytes(src.read_bytes())
+                    else:
+                        make_png(self.output / sub / fname, text=text)
                     out = {"images": [{"filename": fname, "subfolder": sub, "type": "output"}]}
                     outputs[nid] = out
                     self._broadcast(cid, {"type": "executed", "data": {"node": nid, "output": out, "prompt_id": pid}})
@@ -255,7 +273,8 @@ class MockComfy:
                              "ImageScale", "ImageScaleBy", "UpscaleModelLoader", "ImageUpscaleWithModel",
                              "LatentUpscale", "CLIPSetLastLayer", "RepeatImageBatch", "TextGenerateV2", "PreviewAny",
                              "ModelSamplingSD3", "Wan22ImageToVideoLatent", "WanImageToVideo", "EmptyHunyuanLatentVideo",
-                             "KSamplerAdvanced", "CreateVideo", "SaveVideo"}
+                             "KSamplerAdvanced", "CreateVideo", "SaveVideo", "ControlNetLoader", "ControlNetApplyAdvanced",
+                             "VAEEncodeTiled", "VAEDecodeTiled"}
                     errors = {nid: {"class_type": n_["class_type"], "errors": [{"message": "Unknown node"}]}
                               for nid, n_ in graph.items() if n_["class_type"] not in known}
                     for nid, n_ in graph.items():  # validate links

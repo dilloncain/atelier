@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import random
 import shutil
 import socket
 import struct
+import sys
 import tempfile
 import threading
 import unittest
@@ -737,3 +739,171 @@ class VersionTests(unittest.TestCase):
         import atelier
         text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
         self.assertEqual(_re.search(r'^version = "([^"]+)"', text, _re.M).group(1), atelier.__version__)
+
+
+class ControlNetAndTiledVaeTests(unittest.TestCase):
+    def base(self, **kw):
+        return {"model": "m.safetensors", "arch": "sdxl", "positive": "x", **kw}
+
+    def test_normalize_controlnets_and_tiled_vae(self):
+        from atelier.comfy import workflows as wf
+        r = wf.normalize(self.base(mode="img2img", source_image="a.png", tiled_vae=True, width=8192, height=6000,
+                                   controlnets=[{"name": "tile.safetensors", "strength": 0.7, "end": 0.8},
+                                                {"name": "off.safetensors", "enabled": False}]))
+        self.assertTrue(r.tiled_vae)
+        self.assertEqual((r.width, r.height), (8192, 6000))
+        self.assertEqual([(c.name, c.strength, c.start, c.end) for c in r.controlnets], [("tile.safetensors", 0.7, 0.0, 0.8)])
+        plain = wf.normalize(self.base(mode="img2img", source_image="a.png", width=8192))
+        self.assertEqual(plain.width, 4096)                                # the clamp rises only with the tiled VAE
+        self.assertFalse(wf.normalize(self.base(tiled_vae=True)).tiled_vae)    # Text to image never needs it
+        for bad, field_name in [(self.base(controlnets=[{"name": "c"}]), "controlnets"),          # txt2img needs a guide image
+                                (self.base(mode="img2img", source_image="a", controlnets=[{"name": "c", "start": .5, "end": .5}]),
+                                 "controlnets"),
+                                (self.base(mode="texture_tile"), "source_image")]:
+            with self.assertRaises(wf.ValidationError) as ctx:
+                wf.normalize(bad)
+            self.assertEqual(ctx.exception.field, field_name)
+
+    def test_graphs_wire_controlnets_and_tiled_vae(self):
+        from atelier.comfy import workflows as wf
+        req = wf.normalize(self.base(mode="img2img", source_image="a.png", tiled_vae=True,
+                                     controlnets=[{"name": "tile.safetensors", "strength": 0.6}]))
+        g = wf.build(req, "p", "n", seed=1).graph
+        by = {n["class_type"]: (k, n) for k, n in g.items()}
+        self.assertIn("VAEEncodeTiled", by)
+        self.assertIn("VAEDecodeTiled", by)
+        self.assertNotIn("VAEEncode", by)
+        _, apply = by["ControlNetApplyAdvanced"]
+        ks_id, ks = by["KSampler"]
+        apply_id = by["ControlNetApplyAdvanced"][0]
+        self.assertEqual((ks["inputs"]["positive"], ks["inputs"]["negative"]), ([apply_id, 0], [apply_id, 1]))
+        self.assertEqual(apply["inputs"]["image"], [by["ImageScale"][0], 0])       # guided by the fitted source
+        self.assertEqual(by["VAEDecodeTiled"][1]["inputs"]["tile_size"], 512)
+        problems = wf.check_against_comfy(req, lambda node, field: ["other.safetensors"] if node == "ControlNetLoader" else [])
+        self.assertTrue(any("ControlNet" in p for p in problems))
+
+    def test_texture_tile_graph_matches_island_pass(self):
+        """Nodes 1–10 of Sildar's island_pass.py, with SaveImage instead of PreviewImage."""
+        from atelier.comfy import workflows as wf
+        from atelier.texture import DEFAULTS, gen_request, normalize_params
+        p = normalize_params(DEFAULTS)
+        req = wf.normalize(gen_request(p, "sdxl", "atelier/texture/r/t07.png", 1024, "atelier/texture_tmp/r/t07", 12345))
+        self.assertEqual((req.quality, req.negative_preset, req.clip_skip), (False, False, 1))
+        g = wf.build(req, p["positive"], p["negative"], seed=12345).graph
+        self.assertEqual([n["class_type"] for n in g.values()],
+                         ["CheckpointLoaderSimple", "CLIPTextEncode", "CLIPTextEncode", "LoadImage", "ControlNetLoader",
+                          "ControlNetApplyAdvanced", "VAEEncode", "KSampler", "VAEDecode", "SaveImage"])
+        ks = next(n["inputs"] for n in g.values() if n["class_type"] == "KSampler")
+        self.assertEqual((ks["sampler_name"], ks["scheduler"], ks["steps"], ks["cfg"], ks["denoise"], ks["seed"]),
+                         ("euler_ancestral", "normal", 25, 5.5, 0.25, 12345))
+        cn = next(n["inputs"] for n in g.values() if n["class_type"] == "ControlNetApplyAdvanced")
+        self.assertEqual((cn["strength"], cn["start_percent"], cn["end_percent"]), (0.7, 0.0, 0.8))
+        self.assertNotIn("ImageScale", [n["class_type"] for n in g.values()])     # tiles are never resized or cropped
+        texts = [n["inputs"]["text"] for n in g.values() if n["class_type"] == "CLIPTextEncode"]
+        self.assertEqual(texts[0], "smooth skin texture, soft subtle color variation, flat lighting, albedo, "
+                                   "masterpiece, best quality, amazing quality, absurdres")
+        self.assertTrue(texts[1].startswith("bad quality, worst quality") and texts[1].endswith("embedding:lazywet"))
+
+
+class TextureTests(unittest.TestCase):
+    def test_normalize_params(self):
+        from atelier.texture import TextureError, normalize_params
+        p = normalize_params({"model": "m", "controlnet": "c"})
+        self.assertEqual((p["denoise"], p["cn_strength"], p["seed"], p["tile"], p["overlap"], p["min_cover"]),
+                         (0.25, 0.7, 12345, 1024, 256, 0.02))
+        p = normalize_params({"model": "m", "controlnet": "c", "tile": 1000, "overlap": 900, "denoise": 3, "seed": -5})
+        self.assertEqual((p["tile"], p["overlap"], p["denoise"], p["seed"]), (960, 480, 0.75, 0))
+        for bad in ({"controlnet": "c"}, {"model": "m"}, {"model": "m", "controlnet": "c", "cn_start": 0.9, "cn_end": 0.5}):
+            with self.assertRaises(TextureError):
+                normalize_params(bad)
+
+    def test_next_version_never_overwrites(self):
+        from atelier.texture import next_version
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            a = next_version(d, "body_albedo")
+            self.assertEqual(a.name, "body_albedo_v01.png")
+            (d / "body_albedo_v02.json").write_text("{}")                  # a stray sidecar also blocks its number
+            self.assertEqual(next_version(d, "body_albedo").name, "body_albedo_v03.png")
+            self.assertEqual(next_version(d, "body_albedo_v03").name, "body_albedo_v04.png")   # versions of a version
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"), "needs numpy + scipy")
+class TextureWorkerMathTests(unittest.TestCase):
+    """The helper's maths, against Sildar's island_pass.py (copied here as the reference)."""
+
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "atelier" / "tools"))
+        import textureworker
+        self.tw = textureworker
+
+    def tearDown(self):
+        sys.path.pop(0)
+
+    def test_tile_starts_and_ramp(self):
+        tw = self.tw
+        self.assertEqual(tw.tile_starts(4096, 1024, 256), [0, 768, 1536, 2304, 3072])
+        self.assertEqual(tw.tile_starts(4000, 1024, 256), [0, 768, 1536, 2304, 2976])     # last one flush with the edge
+        self.assertEqual(tw.tile_starts(1024, 1024, 256), [0])
+        self.assertEqual(tw.effective_tile(1024, 700, 900), 696)
+        r = tw.ramp(1024, 256)
+        self.assertAlmostEqual(float(r[512, 512]), 1.0)
+        self.assertAlmostEqual(float(r[512, 0]), 0.5 / 256, places=6)
+        # in an overlap the two neighbours' weights add up to 1 (the original gets none)
+        step = 1024 - 256
+        self.assertTrue(abs((r[512, step:] + r[512, :256]) - 1).max() < 1e-6)
+
+    def test_grid_numbering_matches_reference(self):
+        import numpy as np
+        tw = self.tw
+        rng = np.random.default_rng(5)
+        isl = rng.random((3000, 2600)) > 0.995
+        isl[200:900, 300:1700] = True
+        ref = []
+        for y in tw.tile_starts(3000, 1024, 256):
+            for x in tw.tile_starts(2600, 1024, 256):
+                cov = isl[y:y + 1024, x:x + 1024].mean()
+                if cov >= 0.02:
+                    ref.append((len(ref), y, x))
+        self.assertEqual([tuple(t[:3]) for t in tw.grid(isl, 1024, 256, 0.02)], ref)
+
+    def test_strip_blend_equals_whole_image_and_keeps_alpha(self):
+        import numpy as np
+        from scipy import ndimage
+        tw = self.tw
+        rng = np.random.default_rng(1)
+        h, w, t, o = 520, 610, 256, 64
+        arr = rng.integers(0, 256, (h, w, 4), dtype=np.uint8)
+        yy, xx = np.mgrid[:h, :w]
+        isl = ((yy - 260) ** 2 + (xx - 300) ** 2) < 200 ** 2
+        arr[..., 3] = np.where(isl, 255, 0)
+        idx = ndimage.distance_transform_edt(~isl, return_distances=False, return_indices=True)
+        filled = arr[..., :3][idx[0], idx[1]]
+        tiles = tw.grid(isl, t, o, 0.02)
+        results = [(y, x, rng.integers(0, 256, (t, t, 3), dtype=np.uint8)) for _, y, x, _ in tiles[::2]]
+        for sigma in (0.0, 3.0):
+            acc = np.zeros((h, w, 3), np.float32)
+            wsum = np.zeros((h, w), np.float32)
+            win = tw.ramp(t, o)
+            for y, x, res in results:
+                acc[y:y + t, x:x + t] += res * win[..., None]
+                wsum[y:y + t, x:x + t] += win
+            orig = filled.astype(np.float32)
+            keep = np.clip(1 - wsum, 0, 1)
+            has = wsum > 0
+            bl = orig.copy()
+            bl[has] = (acc[has] + orig[has] * keep[has, None]) / (wsum[has] + keep[has])[:, None]
+            if sigma:
+                for c in range(3):
+                    g_bl, g_or = ndimage.gaussian_filter(bl[..., c], sigma), ndimage.gaussian_filter(orig[..., c], sigma)
+                    bl[..., c] = bl[..., c] - g_bl + g_or
+            ref = arr.copy()
+            m = isl & has
+            ref[..., :3][m] = np.clip(np.round(bl[m]), 0, 255).astype(np.uint8)
+            got = tw.blend_into(arr, filled, isl, results, t, o, sigma, strip=96)
+            self.assertTrue((got == ref).all(), f"sigma {sigma}")
+            self.assertTrue((got[..., 3] == arr[..., 3]).all())
+            self.assertTrue((got[~isl] == arr[~isl]).all())
+        keep_mask = np.zeros_like(isl)
+        got = tw.blend_into(arr, filled, isl, results, t, o, 0.0, keep_mask)   # every island skipped: nothing changes
+        self.assertTrue((got == arr).all())

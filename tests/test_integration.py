@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import socket
 import time
@@ -737,3 +738,162 @@ class EnhanceTest(unittest.TestCase):
         graph = list(self.env.mock.prompts.values())[-1]["prompt"]
         self.assertNotIn("1", graph)  # no LoadImage for text-only
         self.assertIn("a fox in snow", graph["3"]["inputs"]["prompt"])
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"), "needs numpy + scipy")
+class TextureTest(unittest.TestCase):
+    """The Texture page end to end: the helper runs with the test ComfyUI's Python, the mock returns each tile."""
+
+    @classmethod
+    def setUpClass(cls):
+        import numpy as np
+        from PIL import Image
+        cls.np, cls.Image = np, Image
+        cls.env = Env(step_delay=0.0)
+        cls.env.wait_online()
+        m = cls.env.comfy_root / "models"
+        write_safetensors(m / "checkpoints" / "prefect_illustrious_v8.fp16.safetensors", {
+            "conditioner.embedders.0.transformer.text_model.embeddings.position_ids": ("I64", [1, 77]),
+            "conditioner.embedders.1.model.ln_final.weight": ("F16", [1280])}, payload=b"prefect")
+        write_safetensors(m / "controlnet" / "noob-sdxl-controlnet-tile.fp16.safetensors", {"x": ("F16", [1])})
+        cls.env.post("/api/models/refresh", {})
+
+        def brighten(src, dst):          # stands in for the AI: visibly changes each tile
+            im = np.asarray(Image.open(src).convert("RGB")).astype(np.int16)
+            Image.fromarray(np.clip(im + 25, 0, 255).astype(np.uint8)).save(dst)
+        cls.env.mock.tile_transform = brighten
+        cls.folder = cls.env.tmp / "albedo"
+        cls.folder.mkdir()
+        size = 1536
+        yy, xx = np.mgrid[:size, :size]
+        a = np.zeros((size, size, 4), np.uint8)
+        a[..., 0], a[..., 1], a[..., 2] = 200, (150 + yy % 40), (130 + xx % 30)
+        isl = (((yy - 500) ** 2 + (xx - 600) ** 2) < 420 ** 2) | ((xx > 1150) & (yy > 900))
+        isl |= ((xx - 200) ** 2 + (yy - 1350) ** 2) < 40 ** 2             # a small island ("a nail")
+        a[..., 3] = np.where(isl, 255, 0)
+        cls.src = cls.folder / "body_albedo.png"
+        Image.fromarray(a, "RGBA").save(cls.src)
+        cls.arr, cls.isl = a, isl
+        cls.settings = {"model": "prefect_illustrious_v8.fp16.safetensors",
+                        "controlnet": "noob-sdxl-controlnet-tile.fp16.safetensors", "tile": 512, "overlap": 128}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.env.close()
+
+    def wait(self):
+        for _ in range(400):
+            _, st = self.env.get("/api/texture/status")
+            if st["run"] and st["run"]["state"] in ("done", "error", "cancelled"):
+                return st["run"]
+            time.sleep(0.05)
+        self.fail("texture run didn't finish")
+
+    def open(self):
+        code, info = self.env.post("/api/texture/open", {"path": str(self.src)})
+        self.assertEqual(code, 200, info)
+        return info
+
+    def test_1_open_grid_and_errors(self):
+        info = self.open()
+        self.assertEqual((info["width"], info["height"], info["islands"]), (1536, 1536, 3))
+        self.assertEqual(info["save_folder"], str(self.folder))
+        code, g = self.env.post("/api/texture/grid", {"source": info["key"], "tile": 512, "overlap": 128, "min_cover": 0.02})
+        self.assertEqual((code, g["tile"]), (200, 512))
+        self.assertEqual([t[0] for t in g["tiles"]], list(range(len(g["tiles"]))))
+        for body, word in [({"path": str(self.folder / "missing.png")}, "can't find"),
+                           ({"path": str(self.folder / "x.jpg")}, "PNG"), ({}, "Choose")]:
+            code, res = self.env.post("/api/texture/open", body)
+            self.assertEqual(code, 400)
+            self.assertIn(word, res["error"])
+
+    def test_2_pass_changes_only_chosen_tiles_inside_islands(self):
+        np, Image = self.np, self.Image
+        info = self.open()
+        _, g = self.env.post("/api/texture/grid", {"source": info["key"], "tile": 512, "overlap": 128, "min_cover": 0.02})
+        chosen = [t for t in g["tiles"] if t[0] in (1, 2)]
+        code, run = self.env.post("/api/texture/run", {"source": info["key"], "settings": self.settings, "tiles": [1, 2]})
+        self.assertEqual(code, 200, run)
+        run = self.wait()
+        self.assertEqual(run["state"], "done", run)
+        out = np.asarray(Image.open(run["version"]))
+        self.assertEqual(Path(run["version"]).name, "body_albedo_v01.png")
+        cover = np.zeros(self.isl.shape, bool)
+        for _, y, x, _ in chosen:
+            cover[y:y + 512, x:x + 512] = True
+        self.assertTrue((out[..., 3] == self.arr[..., 3]).all())                 # alpha pixel for pixel
+        self.assertTrue((out[~self.isl] == self.arr[~self.isl]).all())          # outside the islands
+        self.assertTrue((out[~cover] == self.arr[~cover]).all())                # outside the chosen tiles
+        self.assertGreater(int((out[cover & self.isl] != self.arr[cover & self.isl]).any(-1).sum()), 1000)
+        side = json.loads(Path(run["version"]).with_suffix(".json").read_text())
+        for k in ("model", "loras", "sampler", "scheduler", "steps", "cfg", "denoise", "controlnet", "seed", "tile", "overlap",
+                  "tiles_run", "source_name"):
+            self.assertIn(k, side)
+        self.assertEqual((side["tiles_run"], side["seed"], side["controlnet"]["strength"]), ([1, 2], 12345, 0.7))
+        self.assertTrue(Path(run["version"]).with_name("body_albedo_v01_check.md").is_file())
+        self.assertTrue(Path(run["version"]).with_name("body_albedo_v01_before_after.png").is_file())
+        self.assertEqual(list((self.env.comfy_root / "output" / "atelier").rglob("*.png")), [])   # temp tiles removed
+        _, gal = self.env.get("/api/gallery?limit=50")
+        self.assertEqual(gal.get("items") or [], [])                             # tiles never reach the Gallery
+        # a second run is a new version; the first stays untouched
+        self.env.post("/api/texture/run", {"source": info["key"], "settings": {**self.settings, "detail_sigma": 3,
+                                                                                "min_island": 20000}, "tiles": []})
+        run2 = self.wait()
+        self.assertEqual((run2["state"], Path(run2["version"]).name), ("done", "body_albedo_v02.png"))
+        self.assertTrue((np.asarray(Image.open(run["version"])) == out).all())
+        out2 = np.asarray(Image.open(run2["version"]))
+        nail = ((np.mgrid[:1536, :1536][1] - 200) ** 2 + (np.mgrid[:1536, :1536][0] - 1350) ** 2) < 40 ** 2
+        self.assertTrue((out2[nail] == self.arr[nail]).all())                    # small islands skipped
+        self.assertEqual(run2["stats"]["changed_islands"], [2, 3])
+        _, st = self.env.get("/api/texture/status")
+        reopened = self.open()
+        self.assertEqual([v["name"] for v in reopened["versions"]], ["body_albedo_v02.png", "body_albedo_v01.png"])
+        code, _ = self.env.request("GET", f"/api/texture/image?t={reopened['versions'][0]['token']}")
+        self.assertEqual(code, 200)
+
+    def test_3_failed_tile_stays_original_and_seed_check(self):
+        np, Image = self.np, self.Image
+        info = self.open()
+        self.env.mock.fail_tiles = {"t03.png"}
+        try:
+            self.env.post("/api/texture/run", {"source": info["key"], "settings": self.settings, "tiles": [3, 4]})
+            run = self.wait()
+        finally:
+            self.env.mock.fail_tiles = set()
+        self.assertEqual(run["state"], "done", run)
+        self.assertIn("3", run["failed"])
+        self.assertIn("stayed as they were", run["message"])
+        out = np.asarray(Image.open(run["version"]))
+        self.assertTrue((out[..., 3] == self.arr[..., 3]).all())
+        code, sc = self.env.post("/api/texture/seeds", {"source": info["key"], "settings": self.settings,
+                                                        "box": [400, 300, 512], "count": 3})
+        self.assertEqual(code, 200, sc)
+        sc = self.wait()
+        self.assertEqual((sc["state"], sc["seeds"]), ("done", [12345, 20264, 28183]))
+        self.assertEqual(sorted(sc["images"]), ["crop", "seed0", "seed1", "seed2"])
+        code, _ = self.env.request("GET", f"/api/texture/image?t={sc['images']['seed1']}&w=256")
+        self.assertEqual(code, 200)
+        code, res = self.env.request("GET", "/api/texture/image?t=../../etc/passwd")
+        self.assertEqual(code, 404)
+
+    def test_4_upload_saves_where_the_gallery_sees_it_and_one_run_at_a_time(self):
+        data = self.src.read_bytes()
+        code, up = self.env.request("POST", "/api/upload?name=uploaded_albedo.png", raw=data,
+                                    headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(code, 200, up)
+        code, info = self.env.post("/api/texture/open", {"upload": up["name"]})
+        self.assertEqual(code, 200, info)
+        self.assertTrue(info["save_folder"].replace("\\", "/").endswith("output/atelier/textures"))
+        self.env.mock.step_delay = 0.02
+        try:
+            self.env.post("/api/texture/run", {"source": info["key"], "settings": self.settings, "tiles": [0]})
+            code, res = self.env.post("/api/texture/run", {"source": info["key"], "settings": self.settings, "tiles": [0]})
+            self.assertEqual((code, res.get("code")), (409, "busy"))
+            run = self.wait()
+        finally:
+            self.env.mock.step_delay = 0.0
+        self.assertEqual(run["state"], "done", run)
+        self.env.app.gallery.invalidate()
+        _, gal = self.env.get("/api/gallery?limit=50")
+        ids = [i["id"] for i in gal.get("items") or []]
+        self.assertTrue(any(i.startswith("atelier/textures/") and i.endswith("_v01.png") for i in ids), ids)
