@@ -327,7 +327,7 @@ class VideoView {
               btn("Remove", () => { this.endImage = null; this.renderLeft(); }, { cls: "small ghost", ico: "x" }))))
       : h("button", { type: "button", class: "end-frame empty", onclick: () => input.click(),
           title: "Wan animates from the starting image to this one: good for transitions and loops (use the same image twice)." },
-          icon("flag"), h("span", {}, "Add a last frame (optional)"));
+          icon("image-plus"), h("span", {}, "Add a last frame (optional)"));
     zone.addEventListener("dragover", (ev) => { ev.preventDefault(); zone.classList.add("over"); });
     zone.addEventListener("dragleave", () => zone.classList.remove("over"));
     zone.addEventListener("drop", (ev) => { ev.preventDefault(); zone.classList.remove("over"); const f = ev.dataTransfer.files[0]; if (f) this.upload(f, "end"); });

@@ -24,6 +24,7 @@ const SECTIONS = [
     ["preview_method", "Live preview", "Auto uses the sharper TAESD previews when installed (System → Health check can add them).", "choice",
       { auto: "Auto", taesd: "TAESD (sharp)", latent2rgb: "Fast (blurry)", none: "Off" }],
     ["output_prefix", "Where images are saved", "Inside ComfyUI's output folder. %date:yyyy-MM-dd% makes a folder per day.", "text"],
+    ["texture_folder", "Where texture versions are saved", "The Texture page saves <atlas>_v01.png, _v02.png… (never overwriting) with a .json of the settings. Leave empty to save next to the source atlas; an uploaded atlas then goes to ComfyUI's output\\atelier\\textures, where the Gallery shows it.", "path"],
     ["tag_source", "Tag suggestions", "Autocomplete from the Danbooru tag list.", "choice", { danbooru: "Danbooru (general)", danbooru_nsfw: "Danbooru (all tags)", off: "Off" }],
   ]],
   ["Models and downloads", [

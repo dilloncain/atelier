@@ -15,6 +15,7 @@ const DEFAULTS = {
   denoise: 0.6, source_image: "", source_preview: "", source_w: null, source_h: null,
   hires: { enabled: false, method: "model", upscaler: "", scale: 1.5, denoise: 0.4, steps: 14 },
   upscale: { upscaler: "", scale: 2, refine: false, denoise: 0.25, steps: 12 },
+  controlnets: [], tiled_vae: false,
 };
 const UI_DEFAULTS = { count: 1, seed_mode: "random", seed_locked: false, prompt_view: "text",
   compare: { enabled: false, x: { param: "cfg", values: "4, 5.5, 7" }, y: { param: "", values: "" } } };
@@ -36,7 +37,7 @@ class CreateView {
     this.root = root;
     this.s = structuredClone(DEFAULTS);
     this.ui = structuredClone(UI_DEFAULTS);
-    this.opts = { models: [], loras: [], vae: [], text_encoders: [], upscale_models: [], samplers: [], schedulers: [], clip_types: [] };
+    this.opts = { models: [], loras: [], vae: [], text_encoders: [], upscale_models: [], controlnets: [], samplers: [], schedulers: [], clip_types: [] };
     this.profile = null;
     this.session = [];          // [{id, jobId, batch, ...}] newest first
     this.current = null;        // gallery item id shown on the easel
@@ -142,6 +143,7 @@ class CreateView {
       s.mode !== "upscale" || s.upscale.refine ? this.promptBlock() : null,
       s.mode !== "upscale" ? this.sizeBlock() : null,
       s.mode === "upscale" ? this.upscaleBlock() : null,
+      s.mode === "img2img" || (s.mode === "upscale" && s.upscale.refine) ? this.controlNetBlock() : null,
       s.mode !== "upscale" || s.upscale.refine ? this.samplingBlock() : null,
       s.mode === "txt2img" ? this.hiresBlock() : null,
       s.mode !== "upscale" ? this.compareBlock() : null);
@@ -692,9 +694,56 @@ class CreateView {
         ? `The ${s.source_w} × ${s.source_h} source is cropped from the centre to fit this shape. Use the crop button to match it instead.`
         : `The ${s.source_w} × ${s.source_h} source is resized to this size.`) : null,
       h("div", { class: "grid3" },
-        this.numberField("Width", s.width, { min: 256, max: 4096, step: s.arch === "zimage" ? 16 : 8 }, (v) => this.set("width", v)),
-        this.numberField("Height", s.height, { min: 256, max: 4096, step: s.arch === "zimage" ? 16 : 8 }, (v) => this.set("height", v)),
-        this.numberField("Images per run", s.batch, { min: 1, max: 16, step: 1 }, (v) => this.set("batch", v), "Generated together in one pass (uses more VRAM).")));
+        this.numberField("Width", s.width, { min: 256, max: this.maxSide(), step: s.arch === "zimage" ? 16 : 8 }, (v) => this.set("width", v)),
+        this.numberField("Height", s.height, { min: 256, max: this.maxSide(), step: s.arch === "zimage" ? 16 : 8 }, (v) => this.set("height", v)),
+        this.numberField("Images per run", s.batch, { min: 1, max: 16, step: 1 }, (v) => this.set("batch", v), "Generated together in one pass (uses more VRAM).")),
+      s.mode === "img2img" ? this.tiledVaeSwitch() : null);
+  }
+
+  maxSide() { return this.s.tiled_vae && this.s.mode !== "txt2img" ? 8192 : 4096; }
+
+  tiledVaeSwitch() {
+    return h("label", { class: "switch", style: { marginTop: "12px" },
+      title: "Encodes and decodes the picture in 512 px pieces, so 6000–8000 px images fit in graphics memory. A little slower. Allows sizes up to 8192." },
+      h("input", { type: "checkbox", checked: !!this.s.tiled_vae, onchange: (e) => {
+        this.s.tiled_vae = e.target.checked;
+        if (!e.target.checked) { this.s.width = Math.min(this.s.width, 4096); this.s.height = Math.min(this.s.height, 4096); }
+        this.save(); this.renderControls();
+      } }), "Tiled VAE (for very large images)");
+  }
+
+  controlNetBlock() {
+    const s = this.s;
+    const list = this.opts.controlnets || [];
+    const model = this.opts.models.find((x) => x.name === s.model);
+    const wrap = h("details", { class: "block", open: s.controlnets.length > 0 },
+      h("summary", { class: "block-head" }, h("h2", {}, "ControlNet"),
+        h("span", { class: "hint" }, s.controlnets.length ? `${s.controlnets.length} on` : "off"), h("span", { class: "tools" }, icon("chevron-right", "chev"))));
+    if (!list.length) {
+      append(wrap, h("p", { class: "model-hint" }, icon("info"),
+        "No ControlNet models yet. A Tile ControlNet keeps the picture's layout while adding detail; get one in the Library (search “controlnet tile”)."));
+      return wrap;
+    }
+    s.controlnets.forEach((cn, i) => {
+      const info = list.find((x) => x.name === cn.name);
+      const clash = info && model && info.arch !== "unknown" && model.arch && !model.arch.startsWith(info.arch);
+      append(wrap, h("div", { class: "cn-row" },
+        h("div", { class: "row", style: { gap: "8px", alignItems: "end" } },
+          h("div", { class: "grow" }, this.selectField(`ControlNet ${i + 1}`, cn.name, list.map((x) => [x.name, x.label]), (v) => { cn.name = v; this.save(); this.renderControls(); })),
+          iconBtn("x", "Remove this ControlNet", () => { s.controlnets.splice(i, 1); this.save(); this.renderControls(); })),
+        clash ? h("p", { class: "lora-warn" }, icon("triangle-alert"), h("span", {}, `Made for ${info.arch === "sd15" ? "SD 1.5" : "SDXL"}; it won't work with this model.`)) : null,
+        this.sliderField("Strength", cn.strength, { min: 0, max: 2, step: 0.05 }, (v) => { cn.strength = v; this.save(); }),
+        h("div", { class: "grid2" },
+          this.numberField("Start", cn.start, { min: 0, max: 1, step: 0.05 }, (v) => { cn.start = v; this.save(); }, "When in the steps it starts guiding (0 = from the beginning)."),
+          this.numberField("End", cn.end, { min: 0.05, max: 1, step: 0.05 }, (v) => { cn.end = v; this.save(); }, "When it stops guiding (0.8 leaves the last steps free for detail)."))));
+    });
+    append(wrap,
+      h("p", { class: "model-hint" }, icon("info"), s.mode === "upscale" ? "Guided by the upscaled picture." : "Guided by the source image."),
+      s.controlnets.length < 4 ? btn("Add ControlNet", () => {
+        const pick = list.find((x) => /tile/i.test(x.name) && (!model || x.arch === "unknown" || model.arch?.startsWith(x.arch))) || list[0];
+        s.controlnets.push({ name: pick.name, strength: 0.7, start: 0, end: 0.8 }); this.save(); this.renderControls();
+      }, { cls: "small", ico: "plus" }) : null);
+    return wrap;
   }
 
   upscaleBlock() {
@@ -713,6 +762,7 @@ class CreateView {
       u.refine ? h("div", { class: "grid2", style: { marginTop: "10px" } },
         this.sliderField("Refine denoise", u.denoise, { min: 0.05, max: 0.7, step: 0.01 }, (v) => this.set("upscale.denoise", v)),
         this.numberField("Refine steps", u.steps, { min: 1, max: 80, step: 1 }, (v) => this.set("upscale.steps", v))) : null,
+      u.refine ? this.tiledVaeSwitch() : null,
       this.s.source_w ? h("p", { class: "model-hint" }, icon("info"), `Result: about ${Math.round(this.s.source_w * u.scale)} × ${Math.round(this.s.source_h * u.scale)}`) : null);
   }
 
@@ -916,7 +966,9 @@ class CreateView {
     if (this.posEditor) { this.s.positive = this.posEditor.value; this.s.negative = this.negEditor.value; }
     const s = this.s;
     const loras = s.loras.map((l) => ({ name: l.name, strength: l.strength, enabled: l.enabled !== false, triggers: l.triggers || [] }));
-    const req = { ...s, loras, hires: s.mode === "txt2img" ? s.hires : { ...s.hires, enabled: false } };
+    const req = { ...s, loras, hires: s.mode === "txt2img" ? s.hires : { ...s.hires, enabled: false },
+      controlnets: s.mode === "img2img" || (s.mode === "upscale" && s.upscale.refine) ? (s.controlnets || []).filter((c) => c.name) : [],
+      tiled_vae: s.mode !== "txt2img" && !!s.tiled_vae };
     delete req.source_preview; delete req.source_w; delete req.source_h;
     return req;
   }
