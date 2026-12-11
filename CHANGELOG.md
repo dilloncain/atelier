@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.0 — 2026-12-11
+
+Skin maps, from Sildar's skin-maps review: opaque face atlases, detail normals and masks for Unity.
+
+### New
+- **Skin mask** on the Texture page. Many avatar faces are one opaque picture (skin, eyes, mouth and hair together); before, the whole picture counted and the AI redrew the eyes too. Click the skin a few times, check the preview, then *Save and use*: only the mask's white parts change, and changes fade out over a few pixels at its edge so eyes, lips and painted lines get no seam. Masks are saved as `<atlas>_skinmask_v01.png`; a mask painted in Krita or Photoshop (white = change) works too.
+- **Maps** tab: a detail **normal map** (OpenGL / Unity) and a 16-bit **height** from the albedo's own fine detail, with no AI, so the same every run. Painted lines (whiskers, eyelids, outlines) and smooth airbrushed skin stay flat. Presets for Poiyomi and lilToon (face or body, 1K–4K) set the sizes and strength; faces get no normal map by default. An optional seam mask fades the normal to flat towards the neck. Each run saves an `<atlas>_maps_v01` folder with `unity_import.md`: texture type, sRGB, size, compression and the shader slot for each file.
+- **Pack masks into one texture**: up to four grey masks into one RGBA texture, with sRGB-off import notes.
+- **Match colour across a seam**: paint a strip along the seam on both atlases; Atelier shifts this atlas's colour so the strips match, fading out with distance, and saves a new version with the seam ΔE before and after.
+
+### Changed
+- The guide's screenshots are JPEGs now, so the PDF is a third of its old size.
+
 ## 1.7.2 — 2026-12-11
 
 More of Sildar's feedback.

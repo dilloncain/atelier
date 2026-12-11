@@ -7,7 +7,7 @@ Atelier is an all-in-one studio for ComfyUI on Windows. It:
 - starts and watches ComfyUI,
 - keeps your models organised and downloads new ones from Civitai and Hugging Face,
 - generates images from a calm, focused screen, and short videos with Wan 2.2,
-- adds AI detail to UV albedo textures, inside the islands only (for VRChat avatars and other models),
+- adds AI detail to UV albedo textures, inside the islands or a skin mask only, and makes detail normal maps and packed masks for Unity (for VRChat avatars and other models),
 - reads a prompt back out of any picture,
 - keeps every image in a searchable gallery,
 - sets up the Krita AI Diffusion plugin so Krita uses the same ComfyUI and models,
@@ -132,7 +132,16 @@ An AI detail pass over a UV **albedo atlas** (a colour texture with a transparen
 
 The tested defaults: `prefect_illustrious_v8.fp16` with `noob-sdxl-controlnet-tile.fp16` at 0.7 (from 0 to 0.8 of the steps), strength (denoise) 0.25, Euler A / normal, 25 steps, CFG 5.5, seed 12345, and the skin-albedo prompt and negative. Above 0.40 strength a note warns that the AI starts inventing shapes. *Advanced* has the sampler, steps, CFG, LoRAs, **Keep fine detail only** (a high pass: at 3, only AI detail smaller than about 9 px is kept; colour and soft shading stay from the original) and **Skip islands under** (for example 1000000 px on an 8192 atlas leaves hands, feet and nails alone). *Back to the tested defaults* restores them all; the ↺ button on a section (prompt, strength and seed, advanced, tile size) resets just that section, with Undo. **Clean up specks** (on by default) puts the source pixels back on tiny isolated spots the AI changed a lot, such as white dots on skin; `_check.md` counts them, lists the islands skipped by *Skip islands under* with where they are, and flags tiles whose colour shift is above 3. The Texture page has its own profiles, and other programs can send it a prompt (`"target": "texture"`, see below).
 
-Versions are saved next to the atlas, or in the folder set under **Settings → Generation → Where texture versions are saved**. An uploaded atlas saves to `<ComfyUI>\output\atelier\textures\`, where the Gallery shows it. The pixel work runs in a helper using ComfyUI's own Python (numpy, Pillow and scipy come with ComfyUI). Atelier makes albedo detail only: normal, AO and roughness maps are better baked or derived in Blender.
+Versions are saved next to the atlas, or in the folder set under **Settings → Generation → Where texture versions are saved**. An uploaded atlas saves to `<ComfyUI>\output\atelier\textures\`, where the Gallery shows it. The pixel work runs in a helper using ComfyUI's own Python (numpy, Pillow and scipy come with ComfyUI); nothing extra is installed.
+
+**Skin mask**: many avatar faces are one opaque picture (skin, eyes, mouth and hair together, no transparency). Without a mask the whole picture counts and the AI redraws the eyes too. On **Skin mask**, click the skin in a few places (lit, shaded, blush), press **Preview mask** (dark red = kept as it is), adjust *Tolerance*, *Grow / shrink* and *Fill holes*, then **Save and use**. It's saved as `<atlas>_skinmask_v01.png`; a mask painted in Krita or Photoshop (white = change, black = keep) can be loaded on the left instead. Only the white parts change, and changes fade out over a few pixels at the mask edge, so eyes, lips and painted lines get no seam.
+
+**Maps**:
+- **Maps for Unity**: from the atlas or any saved version, a detail **normal map** (OpenGL, as Unity expects) and a 16-bit **height**, made from the albedo's own fine detail without AI (the same every run). Painted lines (whiskers, eyelids, outlines) and smooth airbrushed skin stay flat, so they don't turn into ridges. A **preset** (Poiyomi or lilToon, face or body, 1K–4K) sets the sizes and strength; faces get no normal map by default, because anime face shading gets dirty with one. An optional **seam mask** (the neck edge in white) fades the normal to flat towards it. Each run saves a new `<atlas>_maps_v01` folder with `unity_import.md`: texture type, sRGB, max size, compression and the shader slot for each file.
+- **Pack masks into one texture**: up to four grey masks (shadow strength, matcap, rim, smoothness…) in one RGBA texture, instead of four 4K textures. Saved as `<atlas>_masks_v01.png` with import notes (sRGB off).
+- **Match colour across a seam**: paint a white strip along the seam on a black picture, once per atlas. Atelier shifts this atlas's colour so its strip matches the other atlas's, fading out with distance from the seam (*Fade out over*, 0 = the whole skin), and saves a new version with the seam ΔE before and after (under 1.5 is invisible).
+
+AO and big shapes (collarbones, muscles) are better baked from the mesh in Blender. In Unity, keep every mask and normal map at sRGB off, and don't crunch normal maps.
 
 ## Image to prompt
 
@@ -215,7 +224,7 @@ Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is 
 | Atelier and ComfyUI logs | `logs\` |
 | Generated images | `<ComfyUI>\output\atelier\<date>\` |
 | Videos | `<ComfyUI>\output\atelier\video\<date>\` |
-| Texture versions | next to the source atlas (or the folder in Settings); uploaded atlases: `<ComfyUI>\output\atelier\textures\` |
+| Texture versions, skin masks, maps | next to the source atlas (or the folder in Settings); uploaded atlases: `<ComfyUI>\output\atelier\textures\` |
 | Texture page cache (prepared atlases, about 270 MB for 8192 px; the last three are kept) | `data\texture\` |
 | Files replaced by updates (backups) | `data\updates\` |
 | Model info and previews | next to each model, as `<name>.civitai.info` and `<name>.preview.jpg` |
@@ -263,7 +272,11 @@ The Texture page's routes work from scripts too. Every request that changes some
 | `POST /api/texture/grid` | `{"source": key, "tile": 1024, "overlap": 256, "min_cover": 0.02}` | `tiles`: `[number, y, x, cover]` |
 | `POST /api/texture/run` | `{"source": key, "settings": {...}, "tiles": [7, 8]}` | the run; an empty `tiles` list runs every tile |
 | `POST /api/texture/seeds` | `{"source": key, "settings": {...}, "box": [x, y, size], "count": 4}` | the seed check |
-| `GET /api/texture/status` | | `defaults`, `default_model`, `default_controlnet`, and `run` (`state`, `version`, `stats`) |
+| `GET /api/texture/status` | | `defaults`, `default_model`, `default_controlnet`, `map_presets`, and `run` (`state`, `version`, `stats`) |
+| `POST /api/texture/open` with a mask | `{"path": "...face.png", "mask": "...face_skinmask_v01.png"}` | as above, with `masked: true` |
+| `POST /api/texture/maps` | `{"source": key, "preset": "poiyomi-body-2k", "from": "...face_v03.png"}` | `folder`, `files`, `note` (the Unity import notes) |
+| `POST /api/texture/pack` | `{"source": key, "channels": [{"path": "..."}, {"fill": "0"}, {}, {}]}` | `path` |
+| `POST /api/texture/seam` | `{"source": key, "ref": "...", "band": "...", "ref_band": "...", "reach": 256}` | `path`, `stats` (`band_de_before`, `band_de_after`) |
 
 `settings` can be empty or partial: anything left out uses the tested defaults, and an empty `model` or `controlnet` uses `default_model` / `default_controlnet` (found by file name, also in subfolders). Poll `/api/texture/status` until `run.state` is `done` or `error`.
 
