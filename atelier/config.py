@@ -41,6 +41,7 @@ class Settings:
     # --- Generation ------------------------------------------------------
     preview_method: str = "auto"        # auto | taesd | latent2rgb | none
     output_prefix: str = "atelier/%date:yyyy-MM-dd%/atelier"
+    texture_folder: str = ""            # Texture page versions; empty = next to the source atlas
     # --- Models & downloads ---------------------------------------------
     download_previews: bool = True
     blur_nsfw: bool = True

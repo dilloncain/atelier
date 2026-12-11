@@ -18,7 +18,7 @@ from .util import Debouncer, read_json, safe_join, write_json_atomic
 
 log = logging.getLogger(__name__)
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
-SKIP_DIRS = {".trash", "companion_meta", "_thumbs", ".atelier"}
+SKIP_DIRS = {".trash", "companion_meta", "_thumbs", ".atelier", "texture_tmp"}   # texture_tmp: tiles mid-pass
 
 
 @dataclass

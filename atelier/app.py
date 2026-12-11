@@ -33,6 +33,7 @@ from .models.profiles import ProfileStore
 from .secrets import SecretStore
 from .stores import CollectionStore, FavoritesStore, builtin_snippets, builtin_styles
 from .tags import TagIndex
+from .texture import TextureStudio
 from .thumbs import Thumbnailer
 from .updater import Updater
 from .util import read_json, write_json_atomic
@@ -78,6 +79,7 @@ class App:
         self.updater = Updater(self)
         self.video = VideoStudio(self)
         self.addons = Addons(self)
+        self.texture = TextureStudio(self)
         self.krita = KritaService(self)
         self.stop_comfy_on_exit = False
         self.prompt_inbox: dict | None = None    # a prompt sent by another program while no window was open
@@ -144,6 +146,12 @@ class App:
 
     # -- job completion -------------------------------------------------------------
     def _job_finished(self, job: Job) -> None:
+        if (job.summary or {}).get("texture"):   # tiles and seed checks: the Texture page blends them, not the Gallery
+            try:
+                self.texture.on_job(job)
+            except Exception:
+                log.exception("Texture job %s", job.id)
+            return
         if job.state != "done" or not job.outputs:
             return
         if (job.summary or {}).get("video"):
