@@ -126,6 +126,18 @@ def controlnet_arch(filename: str) -> str:
     return "unknown"
 
 
+def controlnet_labels(items: list[dict]) -> list[dict]:
+    """ControlNets from one Civitai page share its title ("ControlNetXL (CNXL)" for Tile, Depth, Lineart…).
+    When a label isn't unique, show the file name, which says what each one does."""
+    counts: dict[str, int] = {}
+    for it in items:
+        counts[it["label"]] = counts.get(it["label"], 0) + 1
+    for it in items:
+        if counts[it["label"]] > 1:
+            it["label"] = Path(it["name"].replace("\\", "/")).stem
+    return items
+
+
 class ModelLibrary:
     def __init__(self, models_root: Callable[[], Path], hashes: HashIndex, bus: EventBus,
                  cache_file: Path, extra_dirs: Callable[[], dict[str, list[Path]]] | None = None) -> None:
@@ -301,7 +313,8 @@ class ModelLibrary:
             "vae": [pack(e) for e in data.get("vae", [])],
             "text_encoders": [pack(e) for e in data.get("text_encoders", [])],
             "upscale_models": [pack(e) for e in data.get("upscale_models", [])],
-            "controlnets": [pack(e) | {"arch": controlnet_arch(e.path.name)} for e in data.get("controlnet", [])],
+            "controlnets": controlnet_labels([pack(e) | {"arch": controlnet_arch(e.path.name)}
+                                              for e in data.get("controlnet", [])]),
         }
 
     def lora_warnings(self, model_arch: str, lora_names: Iterable[str]) -> list[str]:
