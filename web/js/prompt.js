@@ -1,7 +1,7 @@
 // Prompt editor: text view with tag/snippet/wildcard autocomplete and
 // Ctrl+↑/↓ weighting, plus a chip view where each tag can be toggled off
 // (kept as "#tag"), re-weighted, favourited, dragged or removed.
-import { h, icon, clear, debounce, append } from "./dom.js";
+import { h, icon, iconBtn, clear, debounce, append } from "./dom.js";
 import { api, qs } from "./api.js";
 import { menu, toast, errorToast } from "./ui.js";
 
@@ -96,6 +96,117 @@ export class PromptEditor {
     toast(this.negative ? "Negative prompt cleared" : "Prompt cleared", "info", {
       action: { label: "Undo", run: () => { this.value = before; this.onChange(before); } } });
     if (this.mode === "text") this.textarea.focus();
+  }
+
+  // ---------------------------------------------------------------- find (and replace) inside the prompt
+  /** Open the find bar (Ctrl+F in the box, or the search button). Every match is highlighted; Enter jumps to the next. */
+  openFind(initial = "") {
+    if (this.findBar) { this.findInput.focus(); this.findInput.select(); return; }
+    const ta = this.textarea;
+    if (this.mode === "chips") this.setMode("text");
+    this.hl = h("div", { class: "prompt-hl", "aria-hidden": "true" });
+    this.el.insertBefore(this.hl, ta);
+    ta.classList.add("finding");
+    this.findInput = h("input", { type: "search", placeholder: "Find in prompt", "aria-label": "Find in prompt", value: initial || ta.value.slice(ta.selectionStart, ta.selectionEnd) });
+    this.replaceInput = h("input", { type: "text", placeholder: "Replace with", "aria-label": "Replace with" });
+    this.findCount = h("span", { class: "faint num find-count" });
+    this.findIndex = 0;
+    const go = (d) => { this.findIndex += d; this.renderFind(true); };
+    this.findInput.addEventListener("input", () => { this.findIndex = 0; this.renderFind(true); });
+    this.findInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.closeFind(); }
+    });
+    this.replaceInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); this.replaceOne(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.closeFind(); }
+    });
+    this.findBar = h("div", { class: "find-bar", role: "search" },
+      icon("search"), this.findInput, this.findCount,
+      iconBtn("chevron-up", "Previous match (Shift+Enter)", () => go(-1), "small"),
+      iconBtn("chevron-down", "Next match (Enter)", () => go(1), "small"),
+      this.replaceInput,
+      h("button", { type: "button", class: "btn small ghost", onclick: () => this.replaceOne() }, "Replace"),
+      h("button", { type: "button", class: "btn small ghost", onclick: () => this.replaceAll() }, "All"),
+      iconBtn("x", "Close (Esc)", () => this.closeFind(), "small"));
+    this.el.after(this.findBar);
+    this._findSync = () => { this.hl.scrollTop = ta.scrollTop; this.sizeHl(); };
+    this._findInput = () => this.renderFind(false);
+    ta.addEventListener("scroll", this._findSync);
+    ta.addEventListener("input", this._findInput);
+    this._findResize = new ResizeObserver(() => this.sizeHl());
+    this._findResize.observe(ta);
+    this.sizeHl();
+    this.renderFind(true);
+    this.findInput.focus(); this.findInput.select();
+  }
+
+  closeFind() {
+    if (!this.findBar) return;
+    this.textarea.removeEventListener("scroll", this._findSync);
+    this.textarea.removeEventListener("input", this._findInput);
+    this._findResize.disconnect();
+    this.findBar.remove(); this.hl.remove();
+    this.textarea.classList.remove("finding");
+    this.findBar = this.hl = null;
+    this.textarea.focus();
+  }
+
+  sizeHl() {
+    const ta = this.textarea, st = getComputedStyle(ta), hl = this.hl;
+    if (!hl) return;
+    for (const p of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "paddingTop", "paddingRight", "paddingBottom",
+                     "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "borderRadius", "boxSizing"]) hl.style[p] = st[p];
+    Object.assign(hl.style, { top: `${ta.offsetTop}px`, left: `${ta.offsetLeft}px`, width: `${ta.offsetWidth}px`, height: `${ta.offsetHeight}px` });
+    hl.scrollTop = ta.scrollTop;
+  }
+
+  matches() {
+    const q = this.findInput?.value || "";
+    if (!q) return [];
+    const text = this.textarea.value.toLowerCase(), needle = q.toLowerCase(), out = [];
+    for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + needle.length)) out.push([i, i + needle.length]);
+    return out;
+  }
+
+  renderFind(scroll) {
+    if (!this.hl) return;
+    const text = this.textarea.value, list = this.matches();
+    if (list.length) this.findIndex = ((this.findIndex % list.length) + list.length) % list.length;
+    clear(this.hl);
+    let at = 0;
+    list.forEach(([a, b], i) => {
+      append(this.hl, document.createTextNode(text.slice(at, a)), h("mark", { class: i === this.findIndex ? "cur" : "" }, text.slice(a, b)));
+      at = b;
+    });
+    append(this.hl, document.createTextNode(text.slice(at) + "\n"));
+    this.findCount.textContent = !this.findInput.value ? "" : list.length ? `${this.findIndex + 1} of ${list.length}` : "No matches";
+    this.findBar.classList.toggle("none", !!this.findInput.value && !list.length);
+    if (scroll && list.length) {
+      const cur = this.hl.querySelector("mark.cur");
+      if (cur) { this.textarea.scrollTop = Math.max(0, cur.offsetTop - this.textarea.clientHeight / 2); this.hl.scrollTop = this.textarea.scrollTop; }
+    }
+  }
+
+  replaceOne() {
+    const list = this.matches();
+    if (!list.length) return;
+    const [a, b] = list[this.findIndex];
+    const v = this.textarea.value;
+    this.value = v.slice(0, a) + this.replaceInput.value + v.slice(b);
+    this.onChange(this.value);
+    this.renderFind(true);
+  }
+
+  replaceAll() {
+    const list = this.matches();
+    if (!list.length) return;
+    const before = this.textarea.value;
+    let v = before;
+    for (const [a, b] of [...list].reverse()) v = v.slice(0, a) + this.replaceInput.value + v.slice(b);
+    this.value = v; this.onChange(v); this.findIndex = 0; this.renderFind(true);
+    toast(`Replaced ${list.length} ${list.length === 1 ? "match" : "matches"}`, "success", { action: { label: "Undo", run: () => {
+      this.value = before; this.onChange(before); this.renderFind(false); } } });
   }
 
   setFavorites(tags) { this.favs = new Set(tags || []); if (this.mode === "chips") this.renderChips(); }
@@ -209,6 +320,7 @@ export class PromptEditor {
   }
 
   keydown(e) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); this.openFind(); return; }
     if (!this.ac.classList.contains("hidden") && this.acItems.length) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         this.acIndex = (this.acIndex + (e.key === "ArrowDown" ? 1 : -1) + this.acItems.length) % this.acItems.length;
