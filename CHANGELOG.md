@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.2 — 2026-12-11
+
+More of Sildar's feedback.
+
+### New
+- **Fold the LoRA list**: the arrow next to *LoRAs* in Create shows just each LoRA's switch and name, for long lists. Remembered between visits.
+- **Find (and replace) in the prompt**: Ctrl+F in a prompt box, or the new search button, highlights every match; Enter / Shift+Enter move between them.
+- **Edit the final prompt**: the eye button's window is now editable, and **Use as my prompt** puts the final text in the prompt boxes (switching off quality tags, standard negative, styles and trigger words, which the text already holds).
+
+### Fixed
+- **Texture tiles were uneven at 512 and 768 px**: the last row and column bunched up against the edge. Tiles are now spread evenly, and every overlap is at least the one set. At sizes that divide the atlas (1024 on 4096) nothing changes.
+
 ## 1.7.1 — 2026-12-11
 
 From Sildar's tests of the Texture page on a 4096 px atlas. Thanks!
