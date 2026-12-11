@@ -755,3 +755,26 @@ div.tex-field > span .icon-btn { width: 22px; height: 22px; margin: -4px 0; }
 .lora.compact .lora-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
 .lora.compact .badge { flex: none; }
 .resolved-pop textarea { font-size: 12.5px; }
+
+/* Texture: skin mask and maps (1.8.0) */
+.tex-mask { display: grid; gap: 8px; }
+.tex-mask[open] > summary { margin-bottom: 2px; }
+.tex-mask-status { display: flex; gap: 8px; align-items: flex-start; margin: 0; font-size: 13px; color: var(--muted); }
+.tex-mask-status svg { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--ok, #6fbf73); }
+.tex-mask-status.warn svg { color: var(--warn, #e0b44a); }
+.tex-stage.picking { cursor: crosshair; }
+.tex-dots { position: absolute; inset: 0; pointer-events: none; }
+.tex-dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; padding: 0; pointer-events: auto;
+  background: var(--accent); border: 2px solid #111; box-shadow: 0 0 0 2px rgba(255,255,255,.7); cursor: pointer; }
+.tex-dot:hover, .tex-dot:focus-visible { transform: scale(1.3); }
+.tex-sub > summary { display: flex; gap: 8px; align-items: center; cursor: pointer; list-style: none; }
+.tex-sub > summary::-webkit-details-marker { display: none; }
+.tex-sub > summary .faint { font-size: var(--step--1); margin-left: auto; }
+.tex-sub > summary .chev { width: 14px; height: 14px; transition: transform .15s; }
+.tex-sub[open] > summary .chev { transform: rotate(90deg); }
+.tex-maps-out { display: grid; gap: 10px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.tex-note { white-space: pre-wrap; font-size: 12px; line-height: 1.5; max-height: 320px; overflow: auto; margin: 8px 0 0;
+  padding: 10px 12px; background: var(--bg-sunk, rgba(0,0,0,.25)); border-radius: 8px; }
+.tex-ch { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-weight: 700; font-size: 12px; flex: none; color: #111; }
+.tex-ch.ch0 { background: #e66; } .tex-ch.ch1 { background: #6c6; } .tex-ch.ch2 { background: #69e; } .tex-ch.ch3 { background: #bbb; }
+.tex-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; }
