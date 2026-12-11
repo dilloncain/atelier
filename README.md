@@ -56,7 +56,7 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 
 - **Profile** (top of the panel): save the way you like to work (model, LoRAs, sampler, size, hi-res fix and the rest) under a name, and switch between profiles in one click. Leave the prompt out, and switching keeps whatever you've written; tick *Include the prompt* to keep it with the profile. A dot shows when you've changed something since saving, and the save icon updates the profile. *Export* writes your profiles to a file a friend can *Import*. Video has its own profiles.
 - **Model**: pick a checkpoint or a Z-Image model (video models are only offered on the Video page). Atelier then applies the right sampler, scheduler, steps, CFG and size for it. Press *Undo* in the toast to keep your old values. The bookmark icon saves your current settings as that model's defaults.
-- **LoRAs**: matching LoRAs are listed first. One made for a different kind of model (say an SD 1.5 LoRA on an Illustrious checkpoint) gets an amber edge, a short note and a **Turn off** button. If Atelier knows a LoRA's trigger words, they appear as chips: click a chip to add or remove that word.
+- **LoRAs**: matching LoRAs are listed first. One made for a different kind of model (say an SD 1.5 LoRA on an Illustrious checkpoint) gets an amber edge, a short note and a **Turn off** button. If Atelier knows a LoRA's trigger words, they appear as chips: click a chip to add or remove that word. Have a lot of LoRAs? The arrow next to *LoRAs* folds the list to just each LoRA's switch and name; click it again for strengths and trigger words.
 - **Prompt**:
   - Type and get Danbooru tag suggestions.
   - **Ctrl+↑ / Ctrl+↓** changes the weight of the tag under the cursor.
@@ -72,7 +72,8 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
     - **Wildcards**: `__name__` picks a random line from a text file
     - **History**: every generation is kept, and you can star entries
     - **Embeddings**: your textual inversions, one click to add
-    - **Preview**: the exact prompt that will be sent
+    - **Find** (or **Ctrl+F**): search the prompt box and replace text (below)
+    - **Final prompt** (the eye): see and edit the exact prompt that will be sent (below)
     - **Sort tags** and **Improve** (below)
   - Inline random choices: `{red|blue}`, `{2$$a|b|c}`, `{1-3$$a|b|c|d}`, and weighted `{3::often|1::rarely}`.
   - The **×** in the corner of each prompt box clears it (with Undo).
@@ -88,7 +89,6 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 - **Compare grid**: tries several values of CFG, steps, sampler, LoRA strength and more side by side, all with the same seed.
 - **Find in the prompt**: **Ctrl+F** in a prompt box (or the search button) highlights every match; Enter jumps to the next, and *Replace* / *All* swap the text.
 - **Final prompt**: the eye button shows exactly what will be sent (after snippets, wildcards, styles, quality tags and trigger words). You can edit it there and press **Use as my prompt**: it goes into the prompt boxes, and quality tags, standard negative, styles and trigger words switch off so nothing is added twice (Undo puts it all back).
-- **Many LoRAs?** The arrow next to *LoRAs* folds the list to just each LoRA's switch and name; click it again for strengths and trigger words.
 - **Reset**: the ↺ button on Size, Upscale, ControlNet, Sampling, Hi-res fix and Compare grid puts that section back to the model's recommended values (or your saved defaults for that model), with Undo. Video's *Advanced* and *Text encoder and VAE* sections have one too.
 - **Generate** with **Ctrl+Enter**. **Esc** stops the current image. The gilt frame around the canvas fills as the image renders. Results collect in the strip below, and each one offers *Reuse settings*, *Vary*, *Image to image*, *Upscale*, *Image to video*, *Image to prompt*, *Krita* and *Lock seed*.
 
@@ -123,7 +123,7 @@ The **Video** page (with *Text to video* and *Image to video* tabs) makes short 
 An AI detail pass over a UV **albedo atlas** (a colour texture with a transparent background around the UV islands), for VRChat avatars and other models. It is Sildar's tested island pass, on Atelier's queue:
 
 1. **Open** the atlas: choose it, drop it, or paste its path (use the path for files over 90 MB, such as large 8192 px atlases). Islands are the parts with alpha above 0. The first time, an 8192 px atlas takes about half a minute to read.
-2. The **Tiles** view shows the tile grid: 1024 px tiles overlapping by 256, counting only tiles that islands cover by at least 2 % (the numbers match `island_pass.py`). Every tile starts chosen: click a tile to leave it out, **None** to clear the choice and pick a few, **All** to choose them all again. The **512 / 768 / 1024 / 1536** buttons change the tile size (the overlap follows as a quarter); the tile numbers change with it. Tiles are spread evenly from edge to edge, so every overlap is at least the one you set. Nothing runs until you press **Run**.
+2. The **Tiles** view shows the tile grid: 1024 px tiles overlapping by 256, counting only tiles that islands cover by at least 2 %. On a 4096 px atlas this is exactly `island_pass.py`'s grid; on other sizes the tiles are spread evenly instead of bunching up at the far edge, so their positions can differ from the script's. Every tile starts chosen: click a tile to leave it out, **None** to clear the choice and pick a few, **All** to choose them all again. The **512 / 768 / 1024 / 1536** buttons change the tile size (the overlap follows as a quarter); the tile numbers change with it. Every overlap is at least the one you set. Nothing runs until you press **Run**.
 3. Each tile runs as Image to image with a Tile ControlNet. The empty background is filled with the nearest island colour first, so the AI never sees black edges.
 4. The tiles are blended back with feathered edges, **only inside the islands**. Alpha, everything outside the islands and every tile you didn't run stay exactly as they were, pixel for pixel. A tile that fails stays as it was, and the page says which.
 5. The result is saved as a **new version**: `<atlas>_v01.png`, `_v02.png`… It never overwrites anything, and never touches the source. Next to it go a `.json` with every setting and the seed, a `_check.md` with the colour shift (ΔE) overall, per island and per tile, and a `_before_after.png`. The **Result** view has a before/after slider and the same numbers; *Versions of this atlas* lists earlier versions.
