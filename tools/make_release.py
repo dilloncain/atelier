@@ -17,12 +17,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # Folders left out only at the top level (atelier/data and atelier/tools are part of the app).
-TOP_SKIP = {"data", "logs", "tests", "tools", "dist", ".git", ".github", ".pytest_cache", ".ruff_cache",
+# docs/ holds the README's screenshots for the GitHub page; the app doesn't use them.
+TOP_SKIP = {"data", "logs", "tests", "tools", "dist", "docs", ".git", ".github", ".pytest_cache", ".ruff_cache",
             "ComfyUI_windows_portable", "_deploy", "_to_delete"}
 ANY_SKIP = {"__pycache__"}
 # The app can't start without these, so a release that lacks one is refused.
 REQUIRED = ["run_atelier.py", "atelier/__init__.py", "atelier/data/krita_requirements.json",
-            "atelier/tools/tagworker.py", "atelier/tools/thumbworker.py", "web/index.html", "scripts/setup.ps1"]
+            "atelier/tools/tagworker.py", "atelier/tools/thumbworker.py", "atelier/tools/textureworker.py",
+            "web/index.html", "scripts/setup.ps1"]
 SKIP_FILES = {"HANDOFF.md", ".gitignore", ".gitattributes"}
 
 
