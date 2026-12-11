@@ -10,6 +10,9 @@ export function mount(root) { const v = new TextureView(root); v.init(); return 
 const img = (token, w = 0) => "/api/texture/image?" + qs({ t: token, w: w || "" });
 const ACTIVE = ["preparing", "running", "blending"];
 const TABS = [["tiles", "Tiles"], ["seeds", "Seed check"], ["result", "Result"]];
+// Overlap follows as a quarter of the tile (still editable). Tile numbers change with the size.
+const TILE_PRESETS = [[512, "Fine: more tiles, little context per tile"], [768, "Medium: between fine and default"],
+  [1024, "Default: what SDXL is trained for"], [1536, "Wide: more context, fewer odd shapes on big flat areas; more VRAM"]];
 
 class TextureView {
   constructor(root) {
@@ -17,7 +20,7 @@ class TextureView {
     this.o = null;                 // settings (defaults come from the server)
     this.src = null;               // the open atlas
     this.grid = null;              // {tile, overlap, tiles: [[n, y, x, cover]]}
-    this.sel = new Set();          // chosen tile numbers (empty = all)
+    this.sel = new Set();          // chosen tile numbers (every tile when an atlas opens)
     this.tab = "tiles";
     this.box = null;               // seed-check crop [x, y, size] in atlas pixels
     this.run = null;
@@ -40,6 +43,7 @@ class TextureView {
     this.offs.push(on("texture", (r) => this.onRun(r)));
     this.offs.push(on("job", (j) => this.onJob(j)));
     this.offs.push(on("models_changed", () => this.loadStatus()));
+    this.offs.push(on("texture:prompt", (p) => { store.pendingTexturePrompt = null; if (this.o) this.takePrompt(p); }));
     this.offs.push(on("comfy", (c) => { if (c?.online && this.st && !this.st.samplers.length) this.loadStatus(); else this.renderAction(); }));
     let saved = {};
     try { saved = (await api.get("/api/ui-state")).texture || {}; } catch { /* first run */ }
@@ -47,6 +51,7 @@ class TextureView {
     this.tab = TABS.some(([k]) => k === saved.tab) ? saved.tab : "tiles";
     this.lastPath = saved.path || "";
     if (this.st.run) this.run = this.st.run;
+    if (store.pendingTexturePrompt) { this.takePrompt(store.pendingTexturePrompt); store.pendingTexturePrompt = null; }
     this.renderTabs(); this.renderLeft(); this.renderRight();
     if (saved.path) this.openSource({ path: saved.path }, { quiet: true, tiles: saved.tiles, box: saved.box });
   }
@@ -67,6 +72,10 @@ class TextureView {
       this.o = { ...structuredClone(this.st.defaults), ...(savedSettings || {}) };
       if (!savedSettings) { this.o.model = this.st.default_model || ""; this.o.controlnet = this.st.default_controlnet || ""; }
     }
+    const byName = (list, name) => list.find((x) => x.name === name) ? name
+      : (list.find((x) => baseName(x.name) === baseName(name || "")) || {}).name || name;
+    this.o.model = byName(this.st.models, this.o.model);
+    this.o.controlnet = byName(this.st.controlnets, this.o.controlnet);
     if (!this.o.model && this.st.default_model) this.o.model = this.st.default_model;
     if (!this.o.controlnet && this.st.default_controlnet) this.o.controlnet = this.st.default_controlnet;
     if (this.left) this.renderLeft();
@@ -78,9 +87,8 @@ class TextureView {
     try {
       this.src = await api.post("/api/texture/open", body);
       this.lastPath = this.src.path;
-      this.sel = new Set(tiles || []);
       this.box = box && box[2] ? box : this.defaultBox();
-      await this.loadGrid();
+      await this.loadGrid({ keep: tiles && tiles.length ? tiles : null });
       if (this.src.note && !quiet) toast(this.src.note, "info");
     } catch (e) { if (!quiet) errorToast(e); this.src = null; }
     this.opening = false; this.save(); this.renderLeft(); this.renderRight();
@@ -91,12 +99,20 @@ class TextureView {
     return [Math.round((this.src.width - size) / 2), Math.round((this.src.height - size) / 2), size];
   }
 
-  async loadGrid() {
+  async loadGrid({ keep = null } = {}) {
     if (!this.src) return;
+    const before = this.grid;
+    const partial = before && this.sel.size && this.sel.size < before.tiles.length;
     try {
       this.grid = await api.post("/api/texture/grid", { source: this.src.key, tile: this.o.tile, overlap: this.o.overlap, min_cover: this.o.min_cover });
-      const valid = new Set(this.grid.tiles.map((t) => t[0]));
-      this.sel = new Set([...this.sel].filter((n) => valid.has(n)));
+      const all = this.grid.tiles.map((t) => t[0]);
+      const sameGrid = before && before.tile === this.grid.tile && before.overlap === this.grid.overlap && before.tiles.length === this.grid.tiles.length;
+      if (keep) this.sel = new Set(keep.filter((n) => all.includes(n)));
+      else if (!sameGrid) {
+        this.sel = new Set(all);       // new tile numbers: start with every tile chosen
+        if (partial) toast("The tile numbers changed, so every tile is chosen again.", "info");
+      }
+      if (!this.sel.size && keep) this.sel = new Set(all);
     } catch (e) { errorToast(e); this.grid = null; }
     this.renderRight(); this.renderAction();
   }
@@ -134,7 +150,7 @@ class TextureView {
   }
 
   get busy() { return this.run && ACTIVE.includes(this.run.state); }
-  get toRun() { return this.grid ? (this.sel.size ? this.grid.tiles.filter((t) => this.sel.has(t[0])) : this.grid.tiles) : []; }
+  get toRun() { return this.grid ? this.grid.tiles.filter((t) => this.sel.has(t[0])) : []; }
 
   settings() { return { ...this.o }; }
 
@@ -181,12 +197,17 @@ class TextureView {
     append(this.left,
       this.profiles.el,
       this.sourceEl(),
+      h("div", { class: "field tex-field" }, h("span", {}, "Prompt",
+        resetBtn("the prompt and negative", () => this.resetKeys(["positive", "negative"]))),
+        h("textarea", { rows: 3, value: o.positive, "aria-label": "Prompt", oninput: (e) => this.set("positive", e.target.value) })),
+      field("Negative", h("textarea", { rows: 4, value: o.negative, "aria-label": "Negative prompt", oninput: (e) => this.set("negative", e.target.value) })),
       field("Model", select(st.models.map((m) => [m.name, `${m.label} · ${archLabel(m.arch)}`]), o.model, (v) => this.set("model", v, true), "Choose a checkpoint…")),
       model && !["sdxl", "sdxl_vpred"].includes(model.arch) ? note(`This is ${archLabel(model.arch)}. Tile ControlNets for SDXL (and Illustrious) don't work with it.`) : null,
       st.models.length ? null : note("No checkpoints in your Library yet."),
       field("Tile ControlNet", select(st.controlnets.map((c) => [c.name, c.label]), o.controlnet, (v) => this.set("controlnet", v, true), "Choose a ControlNet…")),
       st.controlnets.length ? null : note("No ControlNet models yet. The tested one is noob-sdxl-controlnet-tile.fp16 (Library → search “controlnet tile”)."),
       clash ? note(`This ControlNet is made for ${archLabel(cn.arch)}; the model is ${archLabel(model.arch)}.`) : null,
+      head("Strength and seed", resetBtn("ControlNet strength, strength and seed", () => this.resetKeys(["cn_strength", "denoise", "seed"]))),
       slider("ControlNet strength", o.cn_strength, 0, 2, 0.05, (v) => this.set("cn_strength", v)),
       slider("Strength", o.denoise, 0.05, 0.75, 0.01, (v) => { this.set("denoise", v); warnEl.hidden = v <= st.strength_warn; },
         "How much the AI may change each tile (denoise). Tested: 0.25; keep it between 0.25 and 0.40."),
@@ -195,8 +216,6 @@ class TextureView {
         h("div", { class: "seed-row" },
           h("input", { type: "number", min: 0, step: 1, value: o.seed, "aria-label": "Seed", onchange: (e) => this.set("seed", Math.max(0, parseInt(e.target.value, 10) || 0)) }),
           iconBtn("rotate-ccw", "Back to the tested seed (12345)", () => this.set("seed", st.defaults.seed, true)))),
-      field("Prompt", h("textarea", { rows: 3, value: o.positive, oninput: (e) => this.set("positive", e.target.value) })),
-      field("Negative", h("textarea", { rows: 4, value: o.negative, oninput: (e) => this.set("negative", e.target.value) })),
       this.advancedEl(),
       h("div", { class: "tex-action" }, this.actionEl = h("div", { style: { display: "grid", gap: "8px" } })),
       this.src ? h("p", { class: "faint tex-save" }, icon("folder"), h("span", {}, "Versions are saved as ", h("code", {}, `${stem(this.src.name).replace(/_v\d{2,}$/, "")}_v01.png`),
@@ -206,6 +225,28 @@ class TextureView {
     this.left.scrollTop = top;
     if (document.scrollingElement) document.scrollingElement.scrollTop = winTop;
     this.left.style.minHeight = "";
+  }
+
+  /** Put some settings back to the tested defaults, with Undo. */
+  resetKeys(keys) {
+    const before = structuredClone(this.o);
+    const d = this.st.defaults;
+    const changed = keys.filter((k) => JSON.stringify(this.o[k]) !== JSON.stringify(d[k]));
+    if (!changed.length) return toast("Already at the tested defaults.", "info");
+    for (const k of keys) this.o[k] = structuredClone(d[k]);
+    this.save(); this.renderLeft();
+    if (keys.some((k) => ["tile", "overlap", "min_cover"].includes(k))) this.loadGrid();
+    toast("Back to the tested defaults.", "success", { action: { label: "Undo", run: () => {
+      this.o = before; this.save(); this.renderLeft(); if (keys.some((k) => ["tile", "overlap", "min_cover"].includes(k))) this.loadGrid();
+    } } });
+  }
+
+  /** A prompt sent from another program (POST /api/prompt/send with target "texture"). */
+  takePrompt({ positive, negative, append }) {
+    const join = (a, b) => { a = (a || "").trim().replace(/,\s*$/, ""); return a ? `${a}, ${b}` : b; };
+    if (positive != null) this.o.positive = append ? join(this.o.positive, positive) : positive;
+    if (negative != null) this.o.negative = append ? join(this.o.negative, negative) : negative;
+    this.save(); this.renderLeft();
   }
 
   set(key, value, rerender = false) {
@@ -247,7 +288,8 @@ class TextureView {
       if (v && !o.loras.some((l) => l.name === v)) { o.loras.push({ name: v, strength: 0.6 }); this.save(); this.renderLeft(); }
     }, "Add a LoRA…") : null;
     return h("details", { class: "tex-adv", open: !!this.advOpen, ontoggle: (e) => { this.advOpen = e.target.open; } },
-      h("summary", {}, icon("chevron-right", "chev"), "Advanced", h("span", { class: "faint" }, `${o.steps} steps · CFG ${o.cfg} · ${o.sampler}`)),
+      h("summary", {}, icon("chevron-right", "chev"), "Advanced", h("span", { class: "faint" }, `${o.steps} steps · CFG ${o.cfg} · ${o.sampler}`),
+        resetBtn("the advanced settings", () => this.resetKeys(["steps", "cfg", "sampler", "scheduler", "cn_start", "cn_end", "detail_sigma", "min_island", "clean_specks", "loras"]))),
       h("div", { class: "grid2" },
         num("Steps", o.steps, 1, 100, 1, (v) => this.set("steps", v)),
         num("CFG", o.cfg, 0, 15, 0.5, (v) => this.set("cfg", v)),
@@ -258,7 +300,9 @@ class TextureView {
         num("Keep fine detail only", o.detail_sigma, 0, 20, 0.5, (v) => this.set("detail_sigma", v),
           "0 = off. At 3, only AI detail smaller than about 9 px is kept; colour and soft shading stay from the original."),
         num("Skip islands under (px)", o.min_island, 0, 100000000, 10000, (v) => this.set("min_island", v),
-          "0 = change every island. For example 1000000 on an 8192 atlas leaves hands, feet and nails as they are.")),
+          "0 = change every island. For example 1000000 on a 4096 atlas leaves hands, feet and nails as they are.")),
+      h("label", { class: "switch", style: { marginTop: "10px" }, title: "After blending, tiny isolated spots the AI changed a lot (white dots on skin) get the source pixels back. Counted in _check.md." },
+        h("input", { type: "checkbox", checked: o.clean_specks !== false, onchange: (e) => this.set("clean_specks", e.target.checked) }), "Clean up specks"),
       h("div", { style: { display: "grid", gap: "6px", marginTop: "10px" } }, h("span", { class: "label-sm" }, "LoRAs"),
         o.loras.length ? lorasWrap : h("span", { class: "faint", style: { fontSize: "12.5px" } }, "None. Add one for this atlas if you like; default prompts never include LoRAs."),
         addLora),
@@ -285,8 +329,9 @@ class TextureView {
     }
     const n = this.toRun.length;
     const blocker = !this.src ? "Open an albedo atlas first." : !this.o.model ? "Choose a model." : !this.o.controlnet ? "Choose a Tile ControlNet."
-      : !store.comfy.online ? "Start ComfyUI first." : !n ? "No tiles touch the islands." : "";
-    const all = this.grid && (!this.sel.size || this.sel.size === this.grid.tiles.length);
+      : !store.comfy.online ? "Start ComfyUI first." : !this.grid?.tiles.length ? "No tiles touch the islands."
+      : !n ? "Choose at least one tile on the grid." : "";
+    const all = this.grid && this.sel.size === this.grid.tiles.length;
     append(this.actionEl,
       btn(n ? (all ? `Run all ${n} tiles` : `Run ${n} tile${n === 1 ? "" : "s"}`) : "Run", () => this.start(), { cls: "primary big", ico: "play", disabled: !!blocker }),
       h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, blocker || `About ${Math.max(1, Math.round(n * (4 + this.o.steps * this.o.denoise) / 60))} min on a fast card. The source file is never changed.`));
@@ -331,9 +376,8 @@ class TextureView {
     svg.setAttribute("class", "tex-overlay");
     const fs = Math.max(s.width, s.height) / 34;
     for (const [n, y, x] of g?.tiles || []) {
-      const on_ = !this.sel.size || this.sel.has(n);
       const gEl = document.createElementNS(NS, "g");
-      gEl.setAttribute("class", `tex-tile${this.sel.has(n) ? " picked" : ""}${on_ ? "" : " off"}`);
+      gEl.setAttribute("class", `tex-tile${this.sel.has(n) ? " picked" : " off"}`);
       gEl.setAttribute("role", "button"); gEl.setAttribute("tabindex", "0");
       gEl.setAttribute("aria-label", `Tile ${n}${this.sel.has(n) ? ", chosen" : ""}`);
       const rect = document.createElementNS(NS, "rect");
@@ -351,11 +395,19 @@ class TextureView {
     return h("div", { class: "panel panel-pad", style: { display: "grid", gap: "12px" } },
       h("div", { class: "row wrap", style: { justifyContent: "space-between", gap: "10px", alignItems: "center" } },
         h("div", {}, h("strong", {}, g ? `${g.tiles.length} tiles touch islands` : "Reading the grid…"),
-          h("div", { class: "faint", style: { fontSize: "12.5px" } }, chosen.length ? `Chosen: ${chosen.join(", ")}. Other areas stay exactly as they are.` : "Click tiles to run only those; with none chosen, every tile runs.")),
+          h("div", { class: "faint", style: { fontSize: "12.5px" } }, !g ? "" : chosen.length === g.tiles.length ? "Every tile is chosen. Click a tile to leave it out."
+            : chosen.length ? `Chosen: ${chosen.join(", ")}. The other areas stay exactly as they are.` : "No tile chosen. Click tiles, or press All.")),
         h("div", { class: "row", style: { gap: "6px" } },
-          btn("All", () => { this.sel.clear(); this.save(); this.renderRight(); this.renderAction(); }, { cls: "small ghost" }),
-          btn("None", () => { this.sel = new Set(); this.save(); this.renderRight(); this.renderAction(); }, { cls: "small ghost", disabled: !this.sel.size }))),
+          btn("All", () => { this.sel = new Set(g.tiles.map((t) => t[0])); this.save(); this.renderRight(); this.renderAction(); },
+            { cls: "small ghost", disabled: !g || this.sel.size === g.tiles.length, title: "Choose every tile" }),
+          btn("None", () => { this.sel = new Set(); this.save(); this.renderRight(); this.renderAction(); },
+            { cls: "small ghost", disabled: !this.sel.size, title: "Clear the choice, then click the tiles you want" }),
+          resetBtn("tile size, overlap and cover", () => this.resetKeys(["tile", "overlap", "min_cover"])))),
       this.stage(svg),
+      h("div", { class: "tile-presets", role: "group", "aria-label": "Tile size" }, TILE_PRESETS.map(([size, note_]) =>
+        h("button", { type: "button", class: "size-btn", "aria-pressed": String(o.tile === size), title: note_,
+          onclick: () => { if (o.tile === size) return; o.tile = size; o.overlap = size / 4; this.save(); this.renderLeft(); this.loadGrid(); } },
+          h("strong", {}, `${size}`), h("small", {}, note_.split(":")[0])))),
       h("div", { class: "row wrap", style: { gap: "12px", alignItems: "end" } },
         num("Tile size", o.tile, 256, 2048, 64, (v) => this.set("tile", v), "Pixels per tile. 1024 suits SDXL."),
         num("Overlap", o.overlap, 0, 1024, 32, (v) => this.set("overlap", v), "How far tiles overlap and fade into each other."),
@@ -448,11 +500,13 @@ class TextureView {
       h("div", { class: "tex-stats" },
         stat("Mean colour shift", st.mean_de, good(st.mean_de), "ΔE; under 3 is hard to see"),
         stat("95th percentile", st.p95_de, good(st.p95_de), "the strongest 5 % of changes"),
-        st.changed_islands ? stat("Islands changed", `${st.changed_islands[0]} of ${st.changed_islands[1]}`, "", "smaller ones were skipped") : null),
+        st.changed_islands ? stat("Islands changed", `${st.changed_islands[0]} of ${st.changed_islands[1]}`, "",
+          `${st.skipped_islands?.length || 0} smaller ones kept as they were (listed in _check.md)`) : null,
+        st.specks ? stat("Specks cleaned", st.specks.count, st.specks.count ? "warn" : "ok", st.specks.count ? `${st.specks.px} px put back to the source` : "none found") : null),
       st.islands?.length ? h("details", {}, h("summary", { class: "muted" }, `Per island (${st.islands.length}) and per tile`),
         h("div", { class: "row wrap", style: { gap: "24px", alignItems: "start", marginTop: "8px" } },
           table(["Island", "Size (¼)", "ΔE", "ΔL", "Δb (yellow)"], st.islands.map((i) => [i.island, i.px, i.de.toFixed(2), signed(i.dl), signed(i.db)])),
-          table(["Tile", "ΔE"], (st.tiles || []).map((t) => [t.tile, t.de.toFixed(2)])))) : null,
+          table(["Tile", "ΔE"], (st.tiles || []).map((t) => [t.tile, t.de > 3 ? `${t.de.toFixed(2)} ⚠` : t.de.toFixed(2)])))) : null,
       h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, "Next to the PNG: a .json with every setting, a _check.md with these numbers, and a _before_after.png."));
   }
 
@@ -470,6 +524,12 @@ class TextureView {
 }
 
 // ------------------------------------------------------------------ small builders
+function baseName(n) { return String(n).split(/[\\/]/).pop().toLowerCase(); }
+function head(title, ...tools) { return h("div", { class: "block-head tex-head" }, h("h2", {}, title), tools.length ? h("div", { class: "tools" }, tools) : null); }
+// A small "reset" button for a section. Inside a <summary> it must not open or close the section.
+function resetBtn(what, run) {
+  return iconBtn("rotate-ccw", `Reset ${what} to the tested defaults`, (e) => { e?.preventDefault?.(); e?.stopPropagation?.(); run(); }, "small reset-btn");
+}
 // As wide as the panel, but never taller than the window (the grid, crop box and slider stay aligned with the picture).
 function fitWidth(s) { return `min(100%, calc((100vh - var(--topbar) - 260px) * ${s.width / s.height}))`; }
 function archLabel(a) { return { sdxl: "SDXL", sdxl_vpred: "SDXL v-pred", sd15: "SD 1.5", sd2: "SD 2", zimage: "Z-Image", unknown: "unknown base" }[a] || a || "unknown"; }

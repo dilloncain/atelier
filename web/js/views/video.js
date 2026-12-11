@@ -213,7 +213,9 @@ class VideoView {
         h("input", { type: "checkbox", checked: o.fast, onchange: (e) => { o.fast = e.target.checked; this.save(); this.renderLeft(); } }),
         "Fast mode (4 steps)") : null,
       this.lorasEl(),
-      h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "Advanced"),
+      h("details", { open: !!this.advOpen, ontoggle: (e) => { this.advOpen = e.target.open; } },
+        h("summary", { class: "muted vid-summary" }, "Advanced",
+          this.resetBtn("the advanced settings", () => Object.assign(this.o, { steps: "", cfg: "", shift: "", split: "", sampler: "", scheduler: "", seed: -1 }))),
         h("div", { class: "row wrap", style: { gap: "12px", marginTop: "10px" } },
           numField("Steps", o.steps, fastOn ? 4 : d.steps, (v) => { o.steps = v; this.save(); }),
           numField("CFG", o.cfg, fastOn ? 1 : d.cfg, (v) => { o.cfg = v; this.save(); }, 0.5),
@@ -278,7 +280,8 @@ class VideoView {
         pick("high", highs.length ? highs : usable, null, partner)),
       hi && hi.variant !== "ti2v" ? h("label", { class: "field" }, h("span", {}, "Low-noise part"),
         pick("low", lows, "Choose…")) : null,
-      h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "Text encoder and VAE"),
+      h("details", {}, h("summary", { class: "muted vid-summary" }, "Text encoder and VAE",
+          this.resetBtn("the text encoder and VAE", () => { cu.te = null; cu.vae = null; })),
         h("div", { class: "row wrap", style: { gap: "12px", marginTop: "8px" } },
           h("label", { class: "field grow" }, h("span", {}, "Text encoder"), te),
           h("label", { class: "field grow" }, h("span", {}, "VAE"), vae))),
@@ -351,6 +354,18 @@ class VideoView {
         try { await api.post("/api/video/download", { model: o.model, mode: this.mode, fast: false, extra: "interp" }); toast("Download queued", "success"); }
         catch (err) { errorToast(err); e.currentTarget.disabled = false; }
       }, { cls: "small", ico: "download", disabled: it.downloading }) : null);
+  }
+
+  /** A small reset button for one section, with Undo. Inside a <summary> it must not open or close it. */
+  resetBtn(what, apply) {
+    return iconBtn("rotate-ccw", `Reset ${what} to the model's defaults`, (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const before = structuredClone(this.o);
+      apply();
+      if (JSON.stringify(before) === JSON.stringify(this.o)) return toast("Already at the defaults.", "info");
+      this.save(); this.renderLeft();
+      toast("Reset to the model's defaults.", "success", { action: { label: "Undo", run: () => { this.o = before; this.save(); this.renderLeft(); } } });
+    }, "small reset-btn");
   }
 
   comboField(label, key, list, def) {

@@ -688,7 +688,11 @@ class CreateView {
     return h("div", { class: "block" },
       h("div", { class: "block-head" }, h("h2", {}, "Size"), h("div", { class: "tools" },
         i2i ? iconBtn("crop", "Match the source image's shape", () => { this.fitSizeToSource(s.source_w, s.source_h); this.save(); this.renderControls(); }) : null,
-        iconBtn("arrow-left-right", "Swap width and height", () => { [s.width, s.height] = [s.height, s.width]; this.save(); this.renderControls(); }))),
+        iconBtn("arrow-left-right", "Swap width and height", () => { [s.width, s.height] = [s.height, s.width]; this.save(); this.renderControls(); }),
+        this.resetBtn("size", () => {
+          const p = this.profile || {};
+          Object.assign(s, { width: p.width || DEFAULTS.width, height: p.height || DEFAULTS.height, batch: 1, tiled_vae: false });
+        }))),
       presets,
       i2i ? h("p", { class: "model-hint" }, icon("info"), off
         ? `The ${s.source_w} × ${s.source_h} source is cropped from the centre to fit this shape. Use the crop button to match it instead.`
@@ -698,6 +702,21 @@ class CreateView {
         this.numberField("Height", s.height, { min: 256, max: this.maxSide(), step: s.arch === "zimage" ? 16 : 8 }, (v) => this.set("height", v)),
         this.numberField("Images per run", s.batch, { min: 1, max: 16, step: 1 }, (v) => this.set("batch", v), "Generated together in one pass (uses more VRAM).")),
       s.mode === "img2img" ? this.tiledVaeSwitch() : null);
+  }
+
+  /** A small reset button for one section: runs ``apply`` on the settings, re-renders, and offers Undo. */
+  resetBtn(what, apply) {
+    return iconBtn("rotate-ccw", `Reset ${what}`, (e) => {
+      e.preventDefault(); e.stopPropagation();        // inside a <summary>: don't open or close the section
+      const before = structuredClone(this.s), beforeUi = structuredClone(this.ui);
+      apply();
+      if (JSON.stringify(before) === JSON.stringify(this.s) && JSON.stringify(beforeUi) === JSON.stringify(this.ui)) {
+        return toast("Already at the defaults.", "info");
+      }
+      this.save(); this.renderControls();
+      toast(`${what[0].toUpperCase()}${what.slice(1).replace(/ \(.*\)$/, "")} reset.`, "success", { action: { label: "Undo", run: () => {
+        this.s = before; this.ui = beforeUi; this.save(); this.renderControls(); } } });
+    }, "small reset-btn");
   }
 
   maxSide() { return this.s.tiled_vae && this.s.mode !== "txt2img" ? 8192 : 4096; }
@@ -718,7 +737,8 @@ class CreateView {
     const model = this.opts.models.find((x) => x.name === s.model);
     const wrap = h("details", { class: "block", open: s.controlnets.length > 0 },
       h("summary", { class: "block-head" }, h("h2", {}, "ControlNet"),
-        h("span", { class: "hint" }, s.controlnets.length ? `${s.controlnets.length} on` : "off"), h("span", { class: "tools" }, icon("chevron-right", "chev"))));
+        h("span", { class: "hint" }, s.controlnets.length ? `${s.controlnets.length} on` : "off"), h("span", { class: "tools" },
+          s.controlnets.length ? this.resetBtn("ControlNet (removes them)", () => { this.s.controlnets = []; }) : null, icon("chevron-right", "chev"))));
     if (!list.length) {
       append(wrap, h("p", { class: "model-hint" }, icon("info"),
         "No ControlNet models yet. A Tile ControlNet keeps the picture's layout while adding detail; get one in the Library (search “controlnet tile”)."));
@@ -750,7 +770,8 @@ class CreateView {
     const u = this.s.upscale;
     const ups = this.opts.upscale_models.map((m) => m.name);
     return h("div", { class: "block" },
-      h("div", { class: "block-head" }, h("h2", {}, "Upscale")),
+      h("div", { class: "block-head" }, h("h2", {}, "Upscale"), h("div", { class: "tools" },
+        this.resetBtn("upscale", () => { this.s.upscale = { ...structuredClone(DEFAULTS.upscale), upscaler: u.upscaler }; this.s.tiled_vae = false; }))),
       h("div", { class: "grid2" },
         this.selectField("Upscale model", u.upscaler, ups, (v) => this.set("upscale.upscaler", v), ups.length ? "" : "No upscale models yet — get one in the Library (e.g. 4x-UltraSharp)."),
         this.numberField("Scale", u.scale, { min: 1, max: 8, step: 0.25 }, (v) => this.set("upscale.scale", v, { rerender: true }))),
@@ -770,7 +791,13 @@ class CreateView {
     const s = this.s;
     const avoid = this.profile?.avoid_schedulers || [];
     const block = h("details", { class: "block", open: true },
-      h("summary", { class: "block-head" }, h("h2", {}, "Sampling"), h("span", { class: "hint num" }, `${s.steps} steps · CFG ${s.cfg}`), h("span", { class: "tools" }, icon("chevron-right", "chev"))),
+      h("summary", { class: "block-head" }, h("h2", {}, "Sampling"), h("span", { class: "hint num" }, `${s.steps} steps · CFG ${s.cfg}`), h("span", { class: "tools" },
+        this.resetBtn("sampling", () => {
+          const p = this.profile || {};
+          for (const k of ["sampler", "scheduler", "steps", "cfg", "clip_skip", "shift"]) this.s[k] = p[k] ?? DEFAULTS[k];
+          this.s.seed = -1;
+          if (this.s.mode === "img2img") this.s.denoise = DEFAULTS.denoise;
+        }), icon("chevron-right", "chev"))),
       h("div", { class: "grid2" },
         this.selectField("Sampler", s.sampler, this.opts.samplers, (v) => this.set("sampler", v)),
         this.selectField("Scheduler", s.scheduler, this.opts.schedulers, (v) => this.set("scheduler", v, { rerender: true }), avoid.includes(s.scheduler) ? "Not recommended for this model." : "")),
@@ -803,7 +830,11 @@ class CreateView {
     const ups = this.opts.upscale_models.map((m) => m.name);
     return h("details", { class: "block", open: hr.enabled },
       h("summary", { class: "block-head" }, h("h2", {}, "Hi-res fix"),
-        h("span", { class: "hint" }, hr.enabled ? `×${hr.scale}` : "off"), h("span", { class: "tools" }, icon("chevron-right", "chev"))),
+        h("span", { class: "hint" }, hr.enabled ? `×${hr.scale}` : "off"), h("span", { class: "tools" },
+          this.resetBtn("hi-res fix", () => {
+            this.s.hires = { ...structuredClone(DEFAULTS.hires), enabled: hr.enabled, upscaler: hr.upscaler,
+              denoise: this.profile?.hires_denoise || DEFAULTS.hires.denoise };
+          }), icon("chevron-right", "chev"))),
       h("label", { class: "switch", style: { marginBottom: "10px" } }, h("input", { type: "checkbox", checked: hr.enabled, onchange: (e) => this.set("hires.enabled", e.target.checked, { rerender: true }) }),
         "Upscale and refine after the first pass"),
       h("div", { class: "grid2" },
@@ -831,7 +862,8 @@ class CreateView {
     const variants = c.enabled ? this.variants() : null;
     return h("details", { class: "block", open: c.enabled },
       h("summary", { class: "block-head" }, h("h2", {}, "Compare grid"), h("span", { class: "hint" }, c.enabled ? `${variants.length} images` : "off"),
-        h("span", { class: "tools" }, icon("chevron-right", "chev"))),
+        h("span", { class: "tools" }, this.resetBtn("the compare grid", () => { this.ui.compare = structuredClone(UI_DEFAULTS.compare); }),
+          icon("chevron-right", "chev"))),
       h("label", { class: "switch", style: { marginBottom: "10px" } }, h("input", { type: "checkbox", checked: c.enabled,
         onchange: (e) => { c.enabled = e.target.checked; this.save(); this.renderControls(); } }), "Try several values side by side (same seed)"),
       c.enabled ? h("div", { style: { display: "grid", gap: "8px" } }, axis("x", "Across"), axis("y", "Down")) : null);
