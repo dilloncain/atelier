@@ -533,8 +533,8 @@ def _inbox_item(body: dict[str, Any]) -> dict[str, Any]:
     if not (positive or "").strip() and not (negative or "").strip():
         raise ApiError(400, "Send a prompt: {\"positive\": \"...\"}")
     target = str(body.get("target") or "create")
-    if target not in ("create", "t2v", "i2v"):
-        raise ApiError(400, "target must be create, t2v or i2v")
+    if target not in ("create", "t2v", "i2v", "texture"):
+        raise ApiError(400, "target must be create, t2v, i2v or texture")
     source = re.sub(r"[^\w .,'()+-]", "", str(body.get("from") or ""))[:60].strip()
     return {"positive": positive[:20000] if positive is not None else None,
             "negative": negative[:20000] if negative is not None else None,
