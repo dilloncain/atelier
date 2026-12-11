@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.0 — 2026-12-11
+
+### New
+- **Texture page**: an AI detail pass over a UV albedo atlas, tile by tile, only inside the UV islands. It is Sildar's tested `island_pass.py` on Atelier's queue. Open an RGBA atlas by file or path (8192 px works). Pick tiles on the grid or run them all. Each tile runs as Image to image with a Tile ControlNet, and the tiles are feathered back in inside the islands only: alpha, everything outside the islands and every tile you didn't run stay pixel-identical. Results are saved as `<atlas>_v01.png`, `_v02.png`… (never overwriting), with a `.json` of every setting, a colour-shift check sheet and a before/after picture. The **Seed check** runs a few seeds on one crop so you can pick a seed cheaply first. Options: keep fine detail only (high pass) and skip small islands. Tested defaults: Prefect Illustrious, Tile 0.7 (0–0.8), strength 0.25, Euler A / normal, 25 steps, CFG 5.5, seed 12345. Thanks to Sildar for the design, the defaults and the reference script.
+- **ControlNet in Create**: up to four ControlNets in Image to image and in Upscale with *Refine*, each with strength, start and end, guided by the source image. A warning shows when a ControlNet doesn't match the model.
+- **Tiled VAE** switch for Image to image and Upscale with *Refine*: encodes and decodes in 512 px pieces so 6000–8000 px images fit in graphics memory. Image to image then allows sizes up to 8192.
+- Settings: **Where texture versions are saved**.
+
+### Fixed
+- Warnings outside LoRA rows (for example GGUF setup errors on the Video page) now have proper spacing, and the Video page's *Add a last frame* button has its icon.
+
 ## 1.6.1 — 2026-12-09
 
 ### Fixed

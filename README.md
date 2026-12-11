@@ -7,6 +7,7 @@ Atelier is an all-in-one studio for ComfyUI on Windows. It:
 - starts and watches ComfyUI,
 - keeps your models organised and downloads new ones from Civitai and Hugging Face,
 - generates images from a calm, focused screen, and short videos with Wan 2.2,
+- adds AI detail to UV albedo textures, inside the islands only (for VRChat avatars and other models),
 - reads a prompt back out of any picture,
 - keeps every image in a searchable gallery,
 - sets up the Krita AI Diffusion plugin so Krita uses the same ComfyUI and models,
@@ -82,6 +83,8 @@ Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
 - **Size**: presets, exact width and height, and swap, in Text to image and Image to image. In Image to image, the crop button matches the source image's shape, and Atelier tells you when the source will be cropped to fit.
 - **Image to image / Upscale**: drop, paste or choose an image. You can also send any Gallery image here. Upscale has 1.5×, 2×, 3× and 4× buttons that show the final size.
 - **Hi-res fix**: renders, then upscales and refines, using an upscale model or a fast latent upscale.
+- **ControlNet** (Image to image, and Upscale with *Refine*): add up to four ControlNet models, each with a strength and the part of the steps it guides (*Start* and *End*). They're guided by the source image (for Upscale, by the upscaled picture). A Tile ControlNet keeps the picture's layout while the model adds detail. A ControlNet made for SDXL on an SD 1.5 model, or the other way round, gets a warning. ControlNet models go in ComfyUI's `models\controlnet` folder; the Library finds them (search "controlnet tile").
+- **Tiled VAE** (Image to image, and Upscale with *Refine*): encodes and decodes the picture in 512 px pieces, so 6000–8000 px images fit in graphics memory. With it on, Image to image allows sizes up to 8192.
 - **Compare grid**: tries several values of CFG, steps, sampler, LoRA strength and more side by side, all with the same seed.
 - **Generate** with **Ctrl+Enter**. **Esc** stops the current image. The gilt frame around the canvas fills as the image renders. Results collect in the strip below, and each one offers *Reuse settings*, *Vary*, *Image to image*, *Upscale*, *Image to video*, *Image to prompt*, *Krita* and *Lock seed*.
 
@@ -108,6 +111,24 @@ The **Video** page (with *Text to video* and *Image to video* tabs) makes short 
 - **Manage video models** shows which video files are on your PC and lets you delete them.
 - Describe the subject, the motion and the camera in full sentences, or write a short idea and press **Improve**. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
 - Clips are saved in `<ComfyUI>\output\atelier\video\<date>\`.
+
+## Texture
+
+![The Texture page with an atlas's tile grid](docs/texture.jpg)
+
+An AI detail pass over a UV **albedo atlas** (a colour texture with a transparent background around the UV islands), for VRChat avatars and other models. It is Sildar's tested island pass, on Atelier's queue:
+
+1. **Open** the atlas: choose it, drop it, or paste its path (use the path for files over 90 MB, such as large 8192 px atlases). Islands are the parts with alpha above 0. The first time, an 8192 px atlas takes about half a minute to read.
+2. The **Tiles** view shows the tile grid: 1024 px tiles overlapping by 256, counting only tiles that islands cover by at least 2 % (the numbers match `island_pass.py`). Click tiles to run only those, or leave none chosen to run all. Nothing runs until you press **Run**.
+3. Each tile runs as Image to image with a Tile ControlNet. The empty background is filled with the nearest island colour first, so the AI never sees black edges.
+4. The tiles are blended back with feathered edges, **only inside the islands**. Alpha, everything outside the islands and every tile you didn't run stay exactly as they were, pixel for pixel. A tile that fails stays as it was, and the page says which.
+5. The result is saved as a **new version**: `<atlas>_v01.png`, `_v02.png`… It never overwrites anything, and never touches the source. Next to it go a `.json` with every setting and the seed, a `_check.md` with the colour shift (ΔE) overall, per island and per tile, and a `_before_after.png`. The **Result** view has a before/after slider and the same numbers; *Versions of this atlas* lists earlier versions.
+
+**Seed check**: drag a square onto a typical patch of skin, run 2–8 seeds on just that crop, and click the one you like. The full pass then uses it on every tile.
+
+The tested defaults: `prefect_illustrious_v8.fp16` with `noob-sdxl-controlnet-tile.fp16` at 0.7 (from 0 to 0.8 of the steps), strength (denoise) 0.25, Euler A / normal, 25 steps, CFG 5.5, seed 12345, and the skin-albedo prompt and negative. Above 0.40 strength a note warns that the AI starts inventing shapes. *Advanced* has the sampler, steps, CFG, LoRAs, **Keep fine detail only** (a high pass: at 3, only AI detail smaller than about 9 px is kept; colour and soft shading stay from the original) and **Skip islands under** (for example 1000000 px on an 8192 atlas leaves hands, feet and nails alone). *Back to the tested defaults* restores them. The Texture page has its own profiles.
+
+Versions are saved next to the atlas, or in the folder set under **Settings → Generation → Where texture versions are saved**. An uploaded atlas saves to `<ComfyUI>\output\atelier\textures\`, where the Gallery shows it. The pixel work runs in a helper using ComfyUI's own Python (numpy, Pillow and scipy come with ComfyUI). Atelier makes albedo detail only: normal, AO and roughness maps are better baked or derived in Blender.
 
 ## Image to prompt
 
@@ -190,6 +211,8 @@ Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is 
 | Atelier and ComfyUI logs | `logs\` |
 | Generated images | `<ComfyUI>\output\atelier\<date>\` |
 | Videos | `<ComfyUI>\output\atelier\video\<date>\` |
+| Texture versions | next to the source atlas (or the folder in Settings); uploaded atlases: `<ComfyUI>\output\atelier\textures\` |
+| Texture page cache (prepared atlases, about 270 MB for 8192 px; the last three are kept) | `data\texture\` |
 | Files replaced by updates (backups) | `data\updates\` |
 | Model info and previews | next to each model, as `<name>.civitai.info` and `<name>.preview.jpg` |
 
