@@ -129,7 +129,10 @@ function showUpdate(u) {
 function receivePrompt(item) {
   const prompt = { positive: item.positive, negative: item.negative, append: item.append };
   if (item.target === "create") openInCreate({ prompt });
-  else {
+  else if (item.target === "texture") {
+    store.pendingTexturePrompt = prompt;
+    if (location.hash.startsWith("#/texture")) emit("texture:prompt", prompt); else location.hash = "#/texture";
+  } else {
     store.pendingVideoPrompt = prompt;
     const want = `#/${item.target}`;
     if (location.hash.startsWith(want)) emit("video:prompt", prompt); else location.hash = want;
