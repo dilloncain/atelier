@@ -845,6 +845,13 @@ class TextureTest(unittest.TestCase):
         nail = ((np.mgrid[:1536, :1536][1] - 200) ** 2 + (np.mgrid[:1536, :1536][0] - 1350) ** 2) < 40 ** 2
         self.assertTrue((out2[nail] == self.arr[nail]).all())                    # small islands skipped
         self.assertEqual(run2["stats"]["changed_islands"], [2, 3])
+        skipped = run2["stats"]["skipped_islands"]
+        self.assertEqual(len(skipped), 1)                                       # the nail, with where it is
+        self.assertLess(abs(skipped[0]["x"] - 200) + abs(skipped[0]["y"] - 1350), 60)
+        sheet = Path(run2["version"]).with_name("body_albedo_v02_check.md").read_text(encoding="utf-8")
+        self.assertIn("Skipped because they are smaller than min-island", sheet)
+        self.assertIn("Specks cleaned", sheet)
+        self.assertIn("skipped_islands", json.loads(Path(run2["version"]).with_suffix(".json").read_text())["check"])
         _, st = self.env.get("/api/texture/status")
         reopened = self.open()
         self.assertEqual([v["name"] for v in reopened["versions"]], ["body_albedo_v02.png", "body_albedo_v01.png"])
@@ -875,6 +882,21 @@ class TextureTest(unittest.TestCase):
         self.assertEqual(code, 200)
         code, res = self.env.request("GET", "/api/texture/image?t=../../etc/passwd")
         self.assertEqual(code, 404)
+
+    def test_5_empty_settings_use_the_tested_defaults_and_prompts_can_be_sent_here(self):
+        info = self.open()
+        _, st = self.env.get("/api/texture/status")
+        self.assertEqual((st["default_model"], st["default_controlnet"]),
+                         ("prefect_illustrious_v8.fp16.safetensors", "noob-sdxl-controlnet-tile.fp16.safetensors"))
+        code, run = self.env.post("/api/texture/run", {"source": info["key"], "settings": {"model": "", "tile": 512,
+                                                                                          "overlap": 128}, "tiles": [0]})
+        self.assertEqual(code, 200, run)
+        run = self.wait()
+        self.assertEqual((run["state"], run["params"]["model"]), ("done", "prefect_illustrious_v8.fp16.safetensors"))
+        code, res = self.env.post("/api/prompt/send", {"positive": "skin texture", "target": "texture", "open": False})
+        self.assertEqual(code, 200, res)
+        _, inbox = self.env.get("/api/prompt/inbox")
+        self.assertEqual((inbox["item"]["target"], inbox["item"]["positive"]), ("texture", "skin texture"))
 
     def test_4_upload_saves_where_the_gallery_sees_it_and_one_run_at_a_time(self):
         data = self.src.read_bytes()

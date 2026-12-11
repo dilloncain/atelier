@@ -907,3 +907,38 @@ class TextureWorkerMathTests(unittest.TestCase):
         keep_mask = np.zeros_like(isl)
         got = tw.blend_into(arr, filled, isl, results, t, o, 0.0, keep_mask)   # every island skipped: nothing changes
         self.assertTrue((got == arr).all())
+
+
+class TextureFeedbackTests(unittest.TestCase):
+    """Sildar's 1.7.0 feedback: ControlNet names, specks."""
+
+    def test_duplicate_controlnet_labels_show_the_file_name(self):
+        from atelier.models.library import controlnet_labels
+        items = controlnet_labels([{"name": "cnxl/noob-sdxl-controlnet-tile.fp16.safetensors", "label": "ControlNetXL (CNXL)"},
+                                   {"name": "cnxl/noob-sdxl-controlnet-depth.fp16.safetensors", "label": "ControlNetXL (CNXL)"},
+                                   {"name": "union.safetensors", "label": "Union Pro"}])
+        self.assertEqual([i["label"] for i in items],
+                         ["noob-sdxl-controlnet-tile.fp16", "noob-sdxl-controlnet-depth.fp16", "Union Pro"])
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"), "needs numpy + scipy")
+    def test_specks_go_back_to_the_source_but_real_changes_stay(self):
+        import numpy as np
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "atelier" / "tools"))
+        try:
+            import textureworker as tw
+        finally:
+            sys.path.pop(0)
+        arr = np.full((512, 512, 4), (230, 190, 175, 255), np.uint8)
+        new = arr.copy()
+        new[100:104, 100:104, :3] = (255, 255, 255)          # a white speck (16 px)
+        new[300:303, 50:52, :3] = (255, 250, 250)            # another
+        new[200:320, 200:320, :3] = (200, 160, 150)          # a big real change (14400 px): stays
+        new[10:12, 400:402, :3] = (232, 191, 176)            # a tiny change below the ΔE threshold: stays
+        res = tw.remove_specks(arr, new, threshold=15, max_area=150)
+        self.assertEqual(res["count"], 2)
+        self.assertTrue((new[100:104, 100:104] == arr[100:104, 100:104]).all())
+        self.assertTrue((new[300:303, 50:52] == arr[300:303, 50:52]).all())
+        self.assertTrue((new[210:310, 210:310, :3] == (200, 160, 150)).all())
+        self.assertTrue((new[10:12, 400:402, :3] == (232, 191, 176)).all())
+        self.assertEqual(tw.speck_area(4096, 4096), 150)
+        self.assertEqual(tw.speck_area(8192, 8192), 600)
