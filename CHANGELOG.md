@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.1 — 2026-12-11
+
+From Sildar's feedback.
+
+### Fixed
+- **SDXL LoRAs marked "SD 1.5" by mistake.** LoRAs without base-model information in the file (many sliders made with ai-toolkit or LECO) use the same internal names as SD 1.5 ones, and Atelier went by the names. It now reads the type from the file's cross-attention size (768 = SD 1.5, 1024 = SD 2, 2048 = SDXL), and uses Civitai's base model when the file doesn't tell. Every LoRA is checked again on the next start.
+- **Folded LoRA list**: a row with the amber "doesn't match" edge sat further left than the others.
+
 ## 1.8.0 — 2026-12-11
 
 Skin maps, from Sildar's skin-maps review: opaque face atlases, detail normals and masks for Unity.
