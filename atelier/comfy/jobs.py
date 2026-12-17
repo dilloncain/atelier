@@ -11,6 +11,8 @@ from typing import Any, Callable, Optional
 from ..events import EventBus
 
 ACTIVE_STATES = {"queued", "running"}
+# ComfyUI lists saved files under these keys of a node's output (SaveVideo uses "images"; SaveAudio uses "audio")
+OUTPUT_KEYS = ("images", "videos", "gifs", "audio")
 
 
 @dataclass
@@ -181,7 +183,7 @@ class JobTracker:
 
     def on_executed(self, prompt_id: str | None, node: str | None, output: dict | None) -> None:
         out = output or {}
-        images = (out.get("images") or []) + (out.get("videos") or []) + (out.get("gifs") or [])
+        images = [x for key in OUTPUT_KEYS for x in (out.get(key) or [])]
         with self._lock:
             job = self._jobs.get(prompt_id or "")
             if job is None:

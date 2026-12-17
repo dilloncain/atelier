@@ -33,7 +33,9 @@ from .models.profiles import ProfileStore
 from .secrets import SecretStore
 from .stores import CollectionStore, FavoritesStore, builtin_snippets, builtin_styles
 from .tags import TagIndex
+from .studio import Studio
 from .texture import TextureStudio
+from .materials import MaterialStudio
 from .thumbs import Thumbnailer
 from .updater import Updater
 from .util import read_json, write_json_atomic
@@ -78,8 +80,10 @@ class App:
         self.describer = Describer(self)
         self.updater = Updater(self)
         self.video = VideoStudio(self)
+        self.studio = Studio(self)
         self.addons = Addons(self)
         self.texture = TextureStudio(self)
+        self.materials = MaterialStudio(self)
         self.krita = KritaService(self)
         self.stop_comfy_on_exit = False
         self.prompt_inbox: dict | None = None    # a prompt sent by another program while no window was open
@@ -146,6 +150,23 @@ class App:
 
     # -- job completion -------------------------------------------------------------
     def _job_finished(self, job: Job) -> None:
+        if (job.summary or {}).get("studio"):    # takes, frames, music and upscales belong to a Studio shot
+            def studio_done() -> None:           # off the monitor thread: it reads the new clip with a helper
+                try:
+                    self.studio.on_finished(job)
+                except Exception:
+                    log.exception("Studio job %s", job.id)
+                if (job.summary or {}).get("video") and job.state == "done":
+                    try:
+                        self.video.on_finished(job)   # a Wan take also shows on the Video page
+                    except Exception:
+                        log.exception("Could not register video for %s", job.id)
+            threading.Thread(target=studio_done, name=f"studio-{job.id[:8]}", daemon=True).start()
+            return
+        if (job.summary or {}).get("material"):  # Tatami maps, painted textures, seam repairs: the Materials page
+            threading.Thread(target=self.materials.on_job, args=(job,), name=f"material-{job.id[:8]}",
+                             daemon=True).start()
+            return
         if (job.summary or {}).get("texture"):   # tiles and seed checks: the Texture page blends them, not the Gallery
             try:
                 self.texture.on_job(job)

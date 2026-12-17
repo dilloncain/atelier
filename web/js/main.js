@@ -11,7 +11,9 @@ const VIEWS = {
   describe: () => import("./views/describe.js"),
   t2v: () => import("./views/video.js"),
   i2v: () => import("./views/video.js"),
+  studio: () => import("./views/studio.js"),
   texture: () => import("./views/texture.js"),
+  materials: () => import("./views/materials.js"),
   library: () => import("./views/library.js"),
   gallery: () => import("./views/gallery.js"),
   krita: () => import("./views/krita.js"),
@@ -19,7 +21,7 @@ const VIEWS = {
   settings: () => import("./views/settings.js"),
 };
 
-const TITLES = { create: "Create", t2v: "Text to video", i2v: "Image to video", texture: "Texture", describe: "Image to prompt", library: "Library", gallery: "Gallery", krita: "Krita", system: "System", settings: "Settings" };
+const TITLES = { create: "Create", studio: "Studio", t2v: "Text to video", i2v: "Image to video", texture: "Texture", materials: "Materials", describe: "Image to prompt", library: "Library", gallery: "Gallery", krita: "Krita", system: "System", settings: "Settings" };
 
 let current = null; // {name, view}
 

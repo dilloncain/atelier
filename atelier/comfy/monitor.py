@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 
 from ..events import EventBus
 from .client import ComfyClient, ComfyError
-from .jobs import JobTracker
+from .jobs import OUTPUT_KEYS, JobTracker
 from .ws import OP_BINARY, OP_TEXT, WebSocketClient, WebSocketClosed, WebSocketError
 
 log = logging.getLogger(__name__)
@@ -258,7 +258,7 @@ class ComfyMonitor:
         status = entry.get("status") or {}
         outputs = []
         for node_out in (entry.get("outputs") or {}).values():
-            for img in node_out.get("images", []) or []:
+            for img in [x for k in OUTPUT_KEYS for x in (node_out.get(k) or [])]:
                 if img.get("type", "output") == "output":
                     outputs.append({"filename": img.get("filename"), "subfolder": img.get("subfolder", ""),
                                     "type": "output"})
@@ -312,7 +312,7 @@ class ComfyMonitor:
             try:
                 entry = self.client.history(pid) or {}
                 for node_out in (entry.get("outputs") or {}).values():
-                    for img in node_out.get("images", []) or []:
+                    for img in [x for k in OUTPUT_KEYS for x in (node_out.get(k) or [])]:
                         if img.get("type", "output") == "output":
                             outputs.append({"filename": img.get("filename"),
                                             "subfolder": img.get("subfolder", ""), "type": "output"})

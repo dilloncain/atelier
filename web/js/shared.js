@@ -83,6 +83,13 @@ export function videoFromGallery(id, size = {}) {
   else location.hash = "#/i2v";
 }
 
+/** Open a picture on the Materials page: {gallery: output-relative path} or {path}. */
+export function materialFrom(src) {
+  store.pendingMaterial = src;
+  if (location.hash.startsWith("#/materials")) emit("materials:open", src);
+  else location.hash = "#/materials";
+}
+
 export function describeFromGallery(id, size = {}) {
   const img = { ref: `${id} [output]`, preview: fileUrl(id), width: size.width || null, height: size.height || null };
   store.pendingDescribe = img;

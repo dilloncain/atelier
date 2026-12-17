@@ -116,6 +116,25 @@ The **Video** page (with *Text to video* and *Image to video* tabs) makes short 
 - Describe the subject, the motion and the camera in full sentences, or write a short idea and press **Improve**. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
 - Clips are saved in `<ComfyUI>\output\atelier\video\<date>\`.
 
+## Studio
+
+The **Studio** page makes anime episodes shot by shot. Everything runs on your GPU through ComfyUI's built-in nodes, except the optional cloud engine.
+
+- **Characters**: a name, a *look* (added to every shot they're in), reference pictures (the first is the main one; a turnaround sheet works best), an optional Wan LoRA with trigger words, and an optional voice clip.
+- **Episodes** have a style line that starts every prompt, a shape (16:9, 9:16, 1:1 or 4:3) and a list of shots you can drag to reorder or duplicate.
+- **Each shot** has reference slots: characters, props, a place, first and last frames, a driving video and a voice clip. **Compose first frame from references** puts the characters, props and place into one picture with FLUX.2 Klein 4B. **Start from the end of the previous shot** uses the last frame of the shot before for a continuous cut.
+- **Engines** (download them under *Studio → Engines*; each lists its size and licence):
+  - **LTX-2.5** (Lightricks, about 37 GB): video with sound, including a line of dialogue spoken by the character you choose. From text, a first frame, or first and last frames, up to 20 s. **Film a draft** renders at half size in about a third of the time; **Finish** films the draft you like again at full size with the same seed. LTX-2.5 is gated: accept its licence at [huggingface.co/Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) and add a Hugging Face read token in Settings before downloading. Its licence is free for personal use and companies under $10M a year.
+  - **Wan anime**: Wan 2.2 14B Anime from the Video page (set it up there), with the characters' LoRAs. Silent.
+  - **From your video**: Wan-Animate-2 (about 17 GB): your character acts out a clip you filmed, keeping its sound. Atelier re-times the clip to 16 fps and uses up to 20 s.
+  - **Lip sync**: InfiniteTalk on Wan 2.1 (about 21 GB): a picture speaks a voice clip, up to 60 s.
+  - **Cloud**: Seedance 2.5 or Kling 4.0 through your own [fal.ai](https://fal.ai) key (Settings). Atelier shows the price and asks before every request; fal bills your account.
+- **Takes**: every run of a shot is a take. Choose one, trim it (type the in and out points or set them at the player's playhead), set its volume, **Upscale 2×** with SeedVR2 (about 4 GB), reuse its seed, or grab its last frame.
+- **Timeline**: the chosen takes to scale and the music lane. **Play episode** previews it with the trims and music. **Export** joins the shots at the episode's size with their sound and mixes the music under them (fading in and out, and lowered while shots have sound of their own) into one MP4. **Export and upscale** then runs SeedVR2 over the whole episode.
+- **Music**: drop in your own track, or **Compose music** with ACE-Step 1.5 (about 19 GB) from style tags, optional lyrics, a length and a tempo.
+- A good routine: draft every shot, pick the best takes, finish or upscale only those, trim, then export.
+- Files: uploads go to `<ComfyUI>\input\atelier\studio\`, takes and exports to `<ComfyUI>\output\atelier\studio\<episode>\`.
+
 ## Texture
 
 ![The Texture page with an atlas's tile grid](docs/texture.jpg)
@@ -142,6 +161,29 @@ Versions are saved next to the atlas, or in the folder set under **Settings → 
 - **Match colour across a seam**: paint a white strip along the seam on a black picture, once per atlas. Atelier shifts this atlas's colour so its strip matches the other atlas's, fading out with distance from the seam (*Fade out over*, 0 = the whole skin), and saves a new version with the seam ΔE before and after (under 1.5 is invisible).
 
 AO and big shapes (collarbones, muscles) are better baked from the mesh in Blender. In Unity, keep every mask and normal map at sRGB off, and don't crunch normal maps.
+
+## Materials
+
+![The Materials page with a cobblestone material on the 3D sphere](docs/materials.jpg)
+
+PBR materials from one flat picture, or from a prompt, with **Comfy Tatami** (Comfy-Org, Apache-2.0). Made for world and prop surfaces (stone, wood, metal, fabric, leather, ground) and for the parts of an avatar or model that aren't skin.
+
+- **From a picture**: drop a photo, a texture or a UV atlas. Atelier says whether it tiles (seam score under about 1.8) and *Make it tile* heals the seams. Choose the maps (base colour, normal, height, roughness, AO), the work size (2048 is best) and the exports, then *Make material*. All five maps take about a minute on the 5090.
+- **From a prompt**: Z-Image Turbo paints a seamless texture; tick *Make the material right after* to go straight on.
+- **Atlases**: a PNG with transparent parts is kept at its size, untiled, with the islands padded and alpha kept. Open one from the Texture page's Maps tab (*Open in Materials*) or from the Gallery (*Make a material*).
+- **Adjust** changes the exported maps without running the AI again: normal strength, height, roughness, AO, base colour. **Metal**: Tatami makes no metalness map, so choose none, all, or click the metal parts' colour.
+- **Exports**, in `<ComfyUI>\output\atelier\materials\<name>_vNN\` (or the folder in Settings):
+
+| Folder | For | What's in it |
+| --- | --- | --- |
+| `maps` | Blender, anything | base colour, normal (OpenGL and DirectX), 16-bit height, roughness, AO, metallic, and `make_blender_material.py` |
+| `unity_builtin` | Unity Standard | albedo, normal, metallic-smoothness (R metal, A smoothness), occlusion, height, a wired `.mat` and `.meta` import settings |
+| `unity_urp` | URP Lit | the same, with a URP Lit `.mat` |
+| `unity_hdrp` | HDRP Lit | base colour, normal, mask map (R metal, G AO, A smoothness), height |
+| `unreal` | Unreal | BaseColor, Normal (DirectX), ORM, Height |
+| `gltf` | glTF / Godot / three.js | baseColor, normal, occlusionRoughnessMetallic |
+
+*Copy into Unity project* puts the Unity files under `Assets/Atelier Materials/<name>`. *Open in Blender* opens Blender with a preview scene. Normal maps: Unity and Blender use OpenGL (Y+), Unreal and Tatami's own output DirectX (Y−).
 
 ## Image to prompt
 
@@ -225,6 +267,7 @@ Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is 
 | Generated images | `<ComfyUI>\output\atelier\<date>\` |
 | Videos | `<ComfyUI>\output\atelier\video\<date>\` |
 | Texture versions, skin masks, maps | next to the source atlas (or the folder in Settings); uploaded atlases: `<ComfyUI>\output\atelier\textures\` |
+| Materials (maps, engine exports, README, `material.json`) | `<ComfyUI>\output\atelier\materials\` (or the folder in Settings); prompt textures in `output\atelier\material_textures\` |
 | Texture page cache (prepared atlases, about 270 MB for 8192 px; the last three are kept) | `data\texture\` |
 | Files replaced by updates (backups) | `data\updates\` |
 | Model info and previews | next to each model, as `<name>.civitai.info` and `<name>.preview.jpg` |

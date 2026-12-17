@@ -24,6 +24,7 @@ const SECTIONS = [
     ["preview_method", "Live preview", "Auto uses the sharper TAESD previews when installed (System → Health check can add them).", "choice",
       { auto: "Auto", taesd: "TAESD (sharp)", latent2rgb: "Fast (blurry)", none: "Off" }],
     ["output_prefix", "Where images are saved", "Inside ComfyUI's output folder. %date:yyyy-MM-dd% makes a folder per day.", "text"],
+    ["materials_folder", "Where materials are saved", "The Materials page saves each material as a folder (<name>_v01, _v02…) with maps for Unity, Blender, Unreal and glTF. Leave empty for ComfyUI's output\\atelier\\materials.", "path"],
     ["texture_folder", "Where texture versions are saved", "The Texture page saves <atlas>_v01.png, _v02.png… (never overwriting) with a .json of the settings. Leave empty to save next to the source atlas; an uploaded atlas then goes to ComfyUI's output\\atelier\\textures, where the Gallery shows it.", "path"],
     ["tag_source", "Tag suggestions", "Autocomplete from the Danbooru tag list.", "choice", { danbooru: "Danbooru (general)", danbooru_nsfw: "Danbooru (all tags)", off: "Off" }],
   ]],
@@ -130,7 +131,8 @@ class SettingsView {
     for (const [name, s] of Object.entries(secrets)) {
       const input = h("input", { type: "password", placeholder: s.set ? s.masked : "Paste your API key", autocomplete: "off", "aria-label": `${s.label} API key` });
       const help = name === "civitai" ? h("span", {}, "Needed for some downloads. Create one at ", h("a", { href: "https://civitai.com/user/account", target: "_blank", rel: "noopener" }, "civitai.com → Account"), ".")
-        : h("span", {}, "Only for gated models. Create a read token at ", h("a", { href: "https://huggingface.co/settings/tokens", target: "_blank", rel: "noopener" }, "huggingface.co → Settings → Access tokens"), ".");
+        : name === "fal" ? h("span", {}, "Optional. Lets the Studio send a shot to Seedance 2.5 or Kling 4.0 in the cloud, paid per second by your fal.ai account; Atelier shows the price and asks before each one. Create a key at ", h("a", { href: "https://fal.ai/dashboard/keys", target: "_blank", rel: "noopener" }, "fal.ai → Dashboard → Keys"), ".")
+        : h("span", {}, "Only for gated models (LTX-2.5 needs it). Create a read token at ", h("a", { href: "https://huggingface.co/settings/tokens", target: "_blank", rel: "noopener" }, "huggingface.co → Settings → Access tokens"), ".");
       append(sec, h("div", { class: "setting" },
         h("div", {}, h("div", { class: "s-label" }, `${s.label} API key `, s.set ? h("span", { class: "badge ok" }, icon("check"), "Saved") : null), h("div", { class: "s-help" }, help)),
         h("div", { class: "row" }, input,

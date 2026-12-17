@@ -44,6 +44,8 @@ KINDS: dict[str, dict[str, Any]] = {
     "hypernetworks": {"label": "Hypernetworks", "dirs": ["hypernetworks"]},
     "taggers": {"label": "Image taggers", "dirs": ["taggers"]},
     "frame_interpolation": {"label": "Frame interpolation", "dirs": ["frame_interpolation"]},
+    "latent_upscale_models": {"label": "Latent upscalers", "dirs": ["latent_upscale_models"]},
+    "audio_encoders": {"label": "Audio encoders", "dirs": ["audio_encoders"]},
 }
 MODEL_EXTS = {".safetensors", ".sft", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl", ".gguf"}
 PREVIEW_EXTS = (".preview.png", ".preview.jpg", ".preview.jpeg", ".preview.webp", ".png", ".jpg", ".jpeg", ".webp")

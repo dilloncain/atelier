@@ -18,7 +18,7 @@ from ..models.netutil import NetError, get_json
 if TYPE_CHECKING:  # pragma: no cover
     from ..app import App
 
-SECRET_NAMES = {"civitai": "Civitai", "huggingface": "Hugging Face"}
+SECRET_NAMES = {"civitai": "Civitai", "huggingface": "Hugging Face", "fal": "fal.ai (cloud video)"}
 
 
 def register(r: Router, app: "App") -> None:

@@ -4,6 +4,7 @@ import { api, qs } from "../api.js";
 import { store, on } from "../store.js";
 import { toast, errorToast } from "../ui.js";
 import { ProfileBar } from "../profiles.js";
+import { materialFrom } from "../shared.js";
 
 export function mount(root) { const v = new TextureView(root); v.init(); return v; }
 
@@ -459,6 +460,8 @@ class TextureView {
     const out = this.mapsOut;
     return h("div", { style: { display: "grid", gap: "12px" } },
       h("div", { class: "panel panel-pad", style: { display: "grid", gap: "12px" } },
+        h("div", { class: "mat-handoff" }, icon("layers"), h("span", {}, "Want AI roughness, AO and height for cloth, leather or metal parts too? Comfy Tatami makes them from this atlas, keeping its islands."),
+          btn("Open in Materials", () => materialFrom({ path: mo.from || s.path }), { cls: "small" })),
         h("div", {}, h("strong", {}, "Maps for Unity"),
           h("div", { class: "faint", style: { fontSize: "12.5px" } }, "Detail normal and height made from the albedo's own fine detail (no AI, the same every time), sized for a shader preset, with Unity import notes. AO and big shapes are better baked from the mesh in Blender.")),
         h("div", { class: "row wrap", style: { gap: "12px", alignItems: "end" } },

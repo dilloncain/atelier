@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.10.0 — 2026-12-16
+
+The **Materials** page: PBR materials for Unity, Blender, Unreal and glTF, with Comfy Tatami.
+
+### New
+- **Materials** page (after Texture). Give it one flat picture (a photo, a generated texture, or a UV atlas) and **Comfy Tatami** (Comfy-Org, Apache-2.0: five LoRAs on Qwen-Image-Edit-2509 with Marigold V2) makes its **base colour** (lighting and shadows removed), **normal**, **height**, **roughness** and **ambient occlusion**, in one ComfyUI job, at up to 4096 px (2048 is what it was trained at).
+- **From a prompt**: Z-Image Turbo paints a seamless tiling texture (stone, wood, leather, fabric, metal…), up to four variations at once, and can go straight on to the material.
+- **Tiling**: Atelier measures whether the picture tiles (a seam score), shows it repeated 3 × 3, and *Make it tile* heals the seams with an inpaint across the wrap-around edges. Tatami runs with ComfyUI's seamless tiling so the maps tile too.
+- **Avatar and model atlases**: a picture with transparent parts is treated as a UV atlas. No tiling, the size is kept, the islands are padded so mipmaps don't bleed, alpha is kept on the base colour, and the normal is flat outside the islands. The Texture page's Maps tab and the Gallery have *Open in Materials* / *Make a material*.
+- **3D preview**: a WebGL PBR viewer (sphere, cube or floor) with parallax from the height map, a movable light, tiling 1–8 ×, and each map on its own.
+- **Adjust without re-running the AI**: normal strength, height and roughness contrast, AO strength, base colour saturation and brightness, or the original picture's colours as the base colour.
+- **Metalness** (Tatami makes none): none, all metal, or **pick the metal parts** by clicking their colour (or load a painted mask, white = metal).
+- **Exports** for **Unity Built-in** (Standard `.mat` with textures wired, `.meta` import settings: normal map type, sRGB off for data maps, metallic-smoothness packed), **URP** (Lit `.mat`), **HDRP** (mask map), **Unreal** (ORM, DirectX normal), **Blender** (a script that builds the Principled BSDF material, plus OpenGL normal) and **glTF** (ORM). 16-bit height. *Copy into Unity project*, *Open in Blender* (a preview scene), a README and `material.json` with every setting.
+- **Engines** panel with one-click downloads: Tatami (about 30 GB) and Z-Image Turbo (about 21 GB, shared with Create).
+
+### Changed
+- Needs ComfyUI 0.49 or newer for the Tatami nodes (`SeamlessTiling`, `MarigoldV2PostProcess`, `SaveImageAdvanced`); this PC is on 0.49.2.
+- Settings has a Materials folder (default `<ComfyUI>\output\atelier\materials`).
+- The Gallery skips Atelier's material working folders.
+
+## 1.9.0 — 2026-12-15
+
+The **Studio**: make anime episodes shot by shot, on your own GPU.
+
+### New
+- **Studio** page (between Video and Texture). An episode is a list of shots with a shared style, shape (16:9, 9:16, 1:1, 4:3) and music. Drag shots to reorder; duplicate one to try a variation.
+- **Characters**: a name, a look that goes into every shot they're in, reference pictures (a turnaround sheet works best), an optional Wan LoRA with its trigger words, and an optional voice clip.
+- **Reference slots on each shot**: characters, up to six props, a place, a first and a last frame, a driving video and a voice clip. *Compose first frame from references* puts them into one picture with FLUX.2 Klein 4B. *Start from the end of the previous shot* uses the last frame of the shot before, for continuous cuts.
+- **Five ways to film a shot**, each a take you can keep or throw away:
+  - **LTX-2.5** (Lightricks): video *with sound*, voices included. Write a line of dialogue and who says it. From text, a first frame, or first and last key frames, up to 20 s. *Film a draft* renders at half size in about a third of the time; *Finish* films the draft you like again at full size with the same seed.
+  - **Wan anime**: Wan 2.2 14B AnimeGen from the Video page, with the characters' LoRAs.
+  - **From your video**: Wan-Animate-2 makes your character act out a clip you filmed (re-timed to 16 fps, up to 20 s), keeping its sound.
+  - **Lip sync**: InfiniteTalk makes a picture speak a voice clip of any length (up to 60 s per shot).
+  - **Cloud** (optional): Seedance 2.5 or Kling 4.0 through your own fal.ai key, saved in Settings. Atelier shows the price and asks before every request.
+- **Takes**: choose one per shot, trim it (or set in and out at the player's playhead), set its volume, upscale it 2× with SeedVR2, reuse its seed, or grab its last frame.
+- **Timeline**: the chosen takes to scale, a music lane, *Play episode* (a preview with the trims and music) and **Export**: the shots joined at the episode's size with their sound, the music mixed under them (fades, and lowered while shots have sound of their own), as one H.264/AAC MP4. *Export and upscale* then runs SeedVR2 over the whole episode.
+- **Compose music** with ACE-Step 1.5: style tags, optional lyrics, length and tempo. Or drop in your own track.
+- **Engines** panel: what each engine does, its licence, and a one-click download of only the files you're missing. LTX-2.5 is gated: accept its licence on Hugging Face and add a token in Settings first.
+
+### Changed
+- Jobs now collect audio outputs from ComfyUI (ACE-Step saves MP3s).
+- New Library kinds: latent upscalers and audio encoders.
+- Settings has a third key, fal.ai, for the Studio's cloud option.
+
 ## 1.8.1 — 2026-12-11
 
 From Sildar's feedback.
