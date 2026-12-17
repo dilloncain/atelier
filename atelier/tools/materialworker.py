@@ -303,7 +303,91 @@ def cmd_tilesheet(req: dict) -> dict:
     return {"ok": True}
 
 
-TARGETS = ("unity", "urp", "hdrp", "unreal", "blender", "gltf")
+# ---------------------------------------------------------------------------------------------- wear and grime
+def periodic_noise(shape: tuple[int, int], cells: float, seed: int, wrap: bool) -> "np.ndarray":
+    """Soft value noise, 0..1. With wrap it tiles exactly, so a seamless material stays seamless."""
+    h, w = shape
+    rng = np.random.default_rng(seed)
+    gh, gw = max(2, int(round(cells * h / max(h, w)))), max(2, int(round(cells)))
+    grid = rng.random((gh, gw)).astype(np.float32)
+    out = ndimage.zoom(grid, (h / gh, w / gw), order=3, mode="grid-wrap" if wrap else "reflect", grid_mode=True)
+    out = out[:h, :w]
+    if out.shape != (h, w):
+        out = np.pad(out, ((0, h - out.shape[0]), (0, w - out.shape[1])), mode="edge")
+    lo, hi = float(out.min()), float(out.max())
+    return (out - lo) / max(hi - lo, 1e-6)
+
+
+def fbm(shape: tuple[int, int], cells: float, seed: int, wrap: bool, octaves: int = 3) -> "np.ndarray":
+    acc = np.zeros(shape, np.float32)
+    amp, tot = 1.0, 0.0
+    for o in range(octaves):
+        acc += periodic_noise(shape, cells * (2 ** o), seed + 101 * o, wrap) * amp
+        tot += amp
+        amp *= 0.5
+    return acc / tot
+
+
+def wear_layers(base, rough, height, ao, opt: dict, wrap: bool) -> tuple:
+    """Dirt in the crevices, worn edges, big stains and moss: what makes a clean texture look lived in.
+
+    Everything is worked out in texture space from the height and AO maps, with wrap-around filters and tiling
+    noise, so a seamless material stays seamless. Returns the changed (base, rough, ao) and the grime mask.
+    """
+    dirt, edges = float(opt.get("wear_dirt", 0)), float(opt.get("wear_edges", 0))
+    stains, moss = float(opt.get("wear_stains", 0)), float(opt.get("wear_moss", 0))
+    if max(dirt, edges, stains, moss) <= 0.001 or base is None:
+        return base, rough, ao, None
+    shape = base.shape[:2]
+    seed = int(opt.get("wear_seed", 7)) & 0x7FFFFFFF
+    scale = float(opt.get("wear_scale", 0.5))          # 0 = fine, 1 = big blotches
+    mode = "wrap" if wrap else "reflect"
+    side = max(shape)
+    if height is None:                                    # no height asked for: the base colour's brightness stands in
+        height = ndimage.gaussian_filter(base.astype(np.float32).mean(-1) / 255.0, 1.5, mode=mode)
+    hb = ndimage.gaussian_filter(height, side / 96, mode=mode)
+    cav = np.clip((hb - height) * 6.0, 0, 1)             # lower than the surroundings: crevices, joints
+    edge = np.clip((height - hb) * 6.0, 0, 1)            # higher than the surroundings: corners and ridges
+    occl = 1 - ao if ao is not None else cav
+    big = fbm(shape, 2 + (1 - scale) * 6, seed, wrap)
+    fine = fbm(shape, 24 + (1 - scale) * 40, seed + 7, wrap)
+    f = base.astype(np.float32) / 255.0
+    r = rough if rough is not None else np.full(shape, 0.6, np.float32)
+
+    grime = np.zeros(shape, np.float32)
+    if dirt > 0:      # dirt where it belongs: crevices and occluded spots, more in some areas than others
+        d = np.clip((cav * 0.7 + occl * 0.6) * (0.55 + 0.9 * big) * (0.75 + 0.5 * fine), 0, 1)
+        grime = np.maximum(grime, np.clip(d * dirt * 1.4, 0, 1))
+    if stains > 0:    # big soft stains and colour shifts (rain marks, damp, sun-bleach)
+        st = np.clip((big - 0.45) * 3.0, 0, 1) * (0.6 + 0.4 * fine)
+        grime = np.maximum(grime, st * stains * 0.8)
+    col = np.array(opt.get("wear_dirt_color") or [0.23, 0.19, 0.15], np.float32)
+    f = f * (1 - grime[..., None] * 0.85) + col * grime[..., None] * 0.85
+    r = np.clip(r + grime * 0.25, 0, 1)                   # dirt is matte
+    if ao is not None:
+        ao = np.clip(ao * (1 - grime * 0.3), 0, 1)
+
+    if moss > 0:      # moss and damp in the crevices, in patches
+        patches = fbm(shape, 3 + (1 - scale) * 5, seed + 31, wrap)
+        mm = np.clip((cav * 0.8 + occl * 0.4) * np.clip((patches - 0.35) * 2.5, 0, 1) * (0.6 + 0.8 * fine), 0, 1)
+        mm = np.clip(mm * moss * 1.6, 0, 1)
+        green = np.array([0.20, 0.27, 0.09], np.float32) * (0.75 + 0.5 * fine[..., None])
+        f = f * (1 - mm[..., None]) + green * mm[..., None]
+        r = np.clip(r * (1 - mm) + 0.9 * mm, 0, 1)
+        grime = np.maximum(grime, mm)
+
+    if edges > 0:     # worn, chipped and polished edges: lighter, less saturated and smoother
+        chips = np.clip((fine - 0.5) * 4 + 0.5, 0, 1)
+        e = np.clip(edge * 1.5 * (0.35 + 0.65 * chips) * edges * 1.5, 0, 1)
+        grey = f.mean(-1, keepdims=True)
+        worn = np.clip((grey + (f - grey) * 0.55) * 1.35 + 0.04, 0, 1)
+        f = f * (1 - e[..., None]) + worn * e[..., None]
+        r = np.clip(r - e * 0.25, 0, 1)
+    base = np.clip(np.round(f * 255), 0, 255).astype(np.uint8)
+    return base, (r if rough is not None else rough), ao, grime
+
+
+TARGETS = ("unity", "urp", "hdrp", "poiyomi", "liltoon", "unreal", "blender", "gltf")
 
 
 def cmd_finish(req: dict) -> dict:
@@ -375,6 +459,11 @@ def cmd_finish(req: dict) -> dict:
         height = levels(_grey(raw["height"], size), float(opt.get("height_contrast", 1)), 0.0)
         height = pad(height)
 
+    # wear and grime (optional): dirt, stains, moss, worn edges, worked out before the alpha padding is final
+    base, rough, ao, grime = wear_layers(base, rough, height, ao, opt, bool(req.get("tile")))
+    if grime is not None and mask is not None:
+        grime = np.where(mask, grime, 0)
+
     # metalness: none, all, or a mask (clicked colours or a painted file); "workaround" for Tatami's missing map
     metal_mode = opt.get("metal", "none")
     metal = None
@@ -419,6 +508,8 @@ def cmd_finish(req: dict) -> dict:
         src["ao"] = _save(_u8(ao), p("maps", "ao"), "L")
     if metal is not None:
         src["metallic"] = _save(_u8(metal), p("maps", "metallic"), "L")
+    if grime is not None:      # where the wear went, for blending decals or a second material in an engine
+        src["grime"] = _save(_u8(grime), p("maps", "grime"), "L")
     files.update({f"maps/{k}": v for k, v in src.items()})
 
     for t in targets:
@@ -465,6 +556,25 @@ def cmd_finish(req: dict) -> dict:
             files["gltf/orm"] = _save(np.dstack([_u8(ao if ao is not None else ones),
                                                  _u8(rough if rough is not None else 1 - smooth), _u8(met)]),
                                       p("gltf", "occlusionRoughnessMetallic"), "RGB")
+        elif t == "poiyomi":     # Poiyomi Toon: normal OpenGL, AO in R of "AO Maps", Mochie packed PBR map
+            if base is not None:
+                files["poiyomi/albedo"] = base_png(p("unity_poiyomi", "albedo"))
+            if normal_gl is not None:
+                files["poiyomi/normal"] = _save(normal_gl, p("unity_poiyomi", "normal"), "RGB")
+            # Reflections & Specular (Mochie) packed: R metallic, G smoothness, B reflection mask, A specular mask
+            files["poiyomi/packed"] = _save(np.dstack([_u8(met), _u8(smooth), _u8(ones), _u8(ones)]),
+                                            p("unity_poiyomi", "metallic_smoothness_packed"), "RGBA")
+            if ao is not None:
+                files["poiyomi/ao"] = _save(_u8(ao), p("unity_poiyomi", "ao"), "L")
+        elif t == "liltoon":     # lilToon: grey smoothness and metallic maps, AO as the shadow border mask
+            if base is not None:
+                files["liltoon/albedo"] = base_png(p("unity_liltoon", "albedo"))
+            if normal_gl is not None:
+                files["liltoon/normal"] = _save(normal_gl, p("unity_liltoon", "normal"), "RGB")
+            files["liltoon/smoothness"] = _save(_u8(smooth), p("unity_liltoon", "smoothness"), "L")
+            files["liltoon/metallic"] = _save(_u8(met), p("unity_liltoon", "metallic"), "L")
+            if ao is not None:
+                files["liltoon/ao"] = _save(_u8(ao), p("unity_liltoon", "ao"), "L")
         elif t == "blender":
             pass                     # the Blender script reads the maps/ folder
 
@@ -490,6 +600,8 @@ def cmd_finish(req: dict) -> dict:
         stats["seam_score"] = round(seam_score(base), 2)
     if rough is not None:
         stats["roughness_mean"] = round(float(rough.mean()), 3)
+    if grime is not None:
+        stats["grime_cover"] = round(float((grime > 0.25).mean()), 4)
     if metal is not None:
         stats["metal_cover"] = round(float((metal > 0.5).mean()), 4)
     return {"ok": True, "files": files, "previews": previews, "width": size[0], "height": size[1],

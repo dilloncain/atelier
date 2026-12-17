@@ -179,9 +179,13 @@ PBR materials from one flat picture, or from a prompt, with **Comfy Tatami** (Co
 | `maps` | Blender, anything | base colour, normal (OpenGL and DirectX), 16-bit height, roughness, AO, metallic, and `make_blender_material.py` |
 | `unity_builtin` | Unity Standard | albedo, normal, metallic-smoothness (R metal, A smoothness), occlusion, height, a wired `.mat` and `.meta` import settings |
 | `unity_urp` | URP Lit | the same, with a URP Lit `.mat` |
+| `unity_poiyomi` | Poiyomi Toon (VRChat avatars) | albedo, normal, packed metallic-smoothness (R metal, G smooth, B reflection, A specular), AO, a wired `.mat` |
+| `unity_liltoon` | lilToon (VRChat avatars) | albedo, normal, smoothness, metallic, AO (shadow AO map), a wired `.mat` |
 | `unity_hdrp` | HDRP Lit | base colour, normal, mask map (R metal, G AO, A smoothness), height |
 | `unreal` | Unreal | BaseColor, Normal (DirectX), ORM, Height |
 | `gltf` | glTF / Godot / three.js | baseColor, normal, occlusionRoughnessMetallic |
+
+- **Realism**: *Wear and grime* bakes dirt in the crevices, worn edges, stains and moss into the maps (still seamless). *Hide the repeat* exports a Unity material with the Atelier/Anti-Tiling Standard shader (hex tiling for ground, rock and plaster; macro variation only for bricks, tiles and planks) and builds the same in the Blender script. *Variations* repaints the texture a few times and mixes one in by big patches.
 
 *Copy into Unity project* puts the Unity files under `Assets/Atelier Materials/<name>`. *Open in Blender* opens Blender with a preview scene. Normal maps: Unity and Blender use OpenGL (Y+), Unreal and Tatami's own output DirectX (Y−).
 

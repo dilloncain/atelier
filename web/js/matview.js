@@ -20,7 +20,36 @@ uniform vec4 uHas;            // normal, rough, ao, height present
 uniform float uHasMetal, uMetalAll, uParallax, uNormalScale, uExposure;
 uniform int uChannel;         // 0 lit, 1 base, 2 normal, 3 rough, 4 ao, 5 height, 6 metal
 uniform vec3 uCam, uLight;
+uniform int uAnti;            // 0 off, 1 macro variation, 2 hex tiling + macro (as in the Unity shader)
 out vec4 frag;
+vec2 hash2(vec2 p) { return fract(sin(mat2(127.1, 269.5, 311.7, 183.3) * p) * 43758.5453); }
+float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i).x, hash2(i + vec2(1, 0)).x, f.x), mix(hash2(i + vec2(0, 1)).x, hash2(i + 1.0).x, f.x), f.y); }
+float fbm(vec2 p) { return vnoise(p) * 0.57 + vnoise(p * 2.03 + 17.1) * 0.29 + vnoise(p * 4.01 + 31.7) * 0.14; }
+// hex tiling (Mikkelsen 2022): three turned, shifted samples blended by the triangle-grid weights
+vec2 hU[3]; mat2 hR[3]; vec3 hW; vec2 hDx, hDy;
+void hexSetup(vec2 uv) {
+  hDx = dFdx(uv); hDy = dFdy(uv);
+  vec2 st = uv * 3.4641016;
+  vec2 sk = vec2(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
+  vec2 b = floor(sk); vec3 t = vec3(fract(sk), 0.0); t.z = 1.0 - t.x - t.y;
+  float s = step(0.0, -t.z), s2 = 2.0 * s - 1.0;
+  hW = vec3(-t.z * s2, s - t.y * s2, s - t.x * s2);
+  vec2 v[3]; v[0] = b + vec2(s, s); v[1] = b + vec2(s, 1.0 - s); v[2] = b + vec2(1.0 - s, s);
+  for (int i = 0; i < 3; i++) { vec2 h = hash2(v[i]); float a = (h.y - 0.5) * 6.2831853;
+    hR[i] = mat2(cos(a), sin(a), -sin(a), cos(a)); hU[i] = hR[i] * uv + h * 7.0; }
+}
+vec3 hexWeights(sampler2D t) {
+  vec3 l; for (int i = 0; i < 3; i++) l[i] = dot(textureGrad(t, hU[i], hR[i] * hDx, hR[i] * hDy).rgb, vec3(0.333));
+  vec3 w = pow(max(hW, 1e-4) * (0.6 + 0.8 * l), vec3(6.5)); return w / (w.x + w.y + w.z);
+}
+vec4 hexTex(sampler2D t, vec3 w) {
+  vec4 c = vec4(0); for (int i = 0; i < 3; i++) c += textureGrad(t, hU[i], hR[i] * hDx, hR[i] * hDy) * w[i]; return c;
+}
+vec3 hexNormal(vec3 w) {
+  vec3 n = vec3(0); for (int i = 0; i < 3; i++) { vec3 m = textureGrad(tNormal, hU[i], hR[i] * hDx, hR[i] * hDy).rgb * 2.0 - 1.0;
+    m.xy = transpose(hR[i]) * m.xy; n += m * w[i]; } return n;
+}
 const float PI = 3.14159265;
 vec3 toLin(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 sky(vec3 d) {            // soft studio: warm top, cool ground, a bright band
@@ -37,25 +66,45 @@ void main() {
   mat3 TBN = mat3(T, B, N0);
   vec3 V = normalize(uCam - vPos);
   vec2 uv = vUv;
-  if (uHas.w > 0.5 && uParallax > 0.0) {           // steep parallax, a few layers
+  if (uHas.w > 0.5 && uParallax > 0.0 && uAnti < 2) {           // steep parallax, a few layers
     vec3 vt = normalize(transpose(TBN) * V);
     float layers = mix(24.0, 8.0, abs(vt.z));
     vec2 step = vt.xy / max(vt.z, 0.2) * uParallax / layers;
     float depth = 0.0, h = 1.0 - texture(tHeight, uv).r;
     for (int i = 0; i < 32; i++) { if (float(i) >= layers || depth >= h) break; uv -= step; depth += 1.0 / layers; h = 1.0 - texture(tHeight, uv).r; }
   }
-  vec3 base = toLin(texture(tBase, uv).rgb);
-  vec3 n = uHas.x > 0.5 ? texture(tNormal, uv).rgb * 2.0 - 1.0 : vec3(0, 0, 1);
+  vec3 baseS; vec3 n; float rough, ao, metal, hgt;
+  if (uAnti == 2) {
+    hexSetup(uv); vec3 w = hexWeights(tBase);
+    baseS = hexTex(tBase, w).rgb;
+    n = uHas.x > 0.5 ? hexNormal(w) : vec3(0, 0, 1);
+    rough = uHas.y > 0.5 ? hexTex(tRough, w).r : 0.6;
+    ao = uHas.z > 0.5 ? hexTex(tAO, w).r : 1.0;
+    metal = uMetalAll > 0.5 ? 1.0 : (uHasMetal > 0.5 ? hexTex(tMetal, w).r : 0.0);
+    hgt = hexTex(tHeight, w).r;
+  } else {
+    baseS = texture(tBase, uv).rgb;
+    n = uHas.x > 0.5 ? texture(tNormal, uv).rgb * 2.0 - 1.0 : vec3(0, 0, 1);
+    rough = uHas.y > 0.5 ? texture(tRough, uv).r : 0.6;
+    ao = uHas.z > 0.5 ? texture(tAO, uv).r : 1.0;
+    metal = uMetalAll > 0.5 ? 1.0 : (uHasMetal > 0.5 ? texture(tMetal, uv).r : 0.0);
+    hgt = texture(tHeight, uv).r;
+  }
+  if (uAnti >= 1) {                                // macro variation: a big turned copy and soft light/dark areas
+    vec3 avg = textureLod(tBase, vec2(0.5), 12.0).rgb;
+    vec3 large = textureLod(tBase, mat2(0.8, 0.6, -0.6, 0.8) * vUv / 5.7 + 0.37, 6.0).rgb;
+    baseS *= mix(vec3(1.0), clamp(large / max(avg, vec3(0.02)), 0.5, 1.6), 0.35);
+    float mn = fbm(vUv * 0.25 + 7.7);
+    baseS *= mix(1.0, 0.65 + 0.7 * mn, 0.3);
+  }
+  vec3 base = toLin(baseS);
   n.xy *= uNormalScale;
   vec3 N = normalize(TBN * n);
-  float rough = uHas.y > 0.5 ? texture(tRough, uv).r : 0.6;
-  float ao = uHas.z > 0.5 ? texture(tAO, uv).r : 1.0;
-  float metal = uMetalAll > 0.5 ? 1.0 : (uHasMetal > 0.5 ? texture(tMetal, uv).r : 0.0);
-  if (uChannel == 1) { frag = vec4(texture(tBase, uv).rgb, 1); return; }
-  if (uChannel == 2) { frag = vec4(texture(tNormal, uv).rgb, 1); return; }
+  if (uChannel == 1) { frag = vec4(baseS, 1); return; }
+  if (uChannel == 2) { frag = vec4(n * 0.5 + 0.5, 1); return; }
   if (uChannel == 3) { frag = vec4(vec3(rough), 1); return; }
   if (uChannel == 4) { frag = vec4(vec3(ao), 1); return; }
-  if (uChannel == 5) { frag = vec4(vec3(texture(tHeight, uv).r), 1); return; }
+  if (uChannel == 5) { frag = vec4(vec3(hgt), 1); return; }
   if (uChannel == 6) { frag = vec4(vec3(metal), 1); return; }
   float a = max(rough * rough, 0.02);
   vec3 F0 = mix(vec3(0.04), base, metal);
@@ -280,6 +329,7 @@ export class MaterialViewer {
     gl.uniform1f(u("uNormalScale"), s.normalScale);
     gl.uniform1f(u("uExposure"), s.exposure);
     gl.uniform1i(u("uChannel"), s.channel);
+    gl.uniform1i(u("uAnti"), s.anti || 0);
     ["base", "normal", "rough", "ao", "height", "metal"].forEach((k, i) => {
       gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, this.tex[k]);
       gl.uniform1i(u({ base: "tBase", normal: "tNormal", rough: "tRough", ao: "tAO", height: "tHeight", metal: "tMetal" }[k]), i);

@@ -71,5 +71,46 @@ class UnityFileTests(unittest.TestCase):
         compile(src, "make_blender_material.py", "exec")
 
 
+class RealismTests(unittest.TestCase):
+    def test_auto_anti_tiling(self):
+        from atelier.antitile import auto_mode
+        self.assertEqual(auto_mode("forest_ground", "Seamless tileable texture of dry forest ground"), "hex")
+        self.assertEqual(auto_mode("cobblestone_moss"), "macro")
+        self.assertEqual(auto_mode("red brick wall"), "macro")
+        self.assertEqual(auto_mode("roof_tiles_b"), "macro")
+        self.assertEqual(auto_mode("brown_leather"), "hex")
+
+    def test_antitile_material_and_variation(self):
+        from atelier.antitile import SHADER_GUID, unity_antitile_material
+        g = {k: M.new_guid(k) for k in ("albedo", "normal", "metallic_smoothness", "occlusion")}
+        b = {k: M.new_guid("b" + k) for k in g}
+        mat = unity_antitile_material("m", g, mode="hex", variation=b)
+        self.assertIn(SHADER_GUID, mat)
+        for kw in ("_HEXTILE", "_MACRO", "_VARIATION"):
+            self.assertIn(kw, mat)
+        self.assertIn(b["albedo"], mat)
+        self.assertNotIn("_HEXTILE", unity_antitile_material("m", g, mode="macro"))
+
+    def test_toon_materials(self):
+        g = {"albedo": "a" * 32, "normal": "b" * 32, "packed": "c" * 32, "ao": "d" * 32}
+        poi = M.toon_material("m", "poiyomi", g, hextile=True)
+        self.assertIn(M.POIYOMI_GUID, poi)
+        self.assertIn("MOCHIE_PBR", poi)
+        self.assertIn("_STOCHASTICMODE_HEXTILE", poi)
+        lil = M.toon_material("m", "liltoon", {"albedo": "a" * 32, "smoothness": "e" * 32})
+        self.assertIn(M.LILTOON_GUID, lil)
+        self.assertIn("_SmoothnessTex", lil)
+
+    def test_variation_graph(self):
+        g, _ = M.build_variations(image="a.png", prompt="p", seed=1, count=3, denoise=0.5, tile=True, prefix="p")
+        self.assertIn("RepeatLatentBatch", classes(g))
+        self.assertIn("SeamlessTilingVAE", classes(g))
+
+    def test_blender_hex_script_compiles(self):
+        src = M.blender_script("m", {"basecolor": "b.png", "normal_gl": "n.png", "roughness": "r.png"}, anti_tiling="hex")
+        compile(src, "make_blender_material.py", "exec")
+        self.assertIn("Atelier Hex Tiling", src)
+
+
 if __name__ == "__main__":
     unittest.main()

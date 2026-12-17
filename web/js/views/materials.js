@@ -364,7 +364,10 @@ class MaterialsView {
     const tools = h("div", { class: "mat-viewtools" },
       h("div", { class: "seg" }, SHAPES.map(([k, l]) => h("button", { type: "button", "aria-pressed": String(vw.shape === k), onclick: () => { vw.shape = k; this.viewer?.setShape(k); this.save(); this.refreshTools(); } }, l))),
       h("div", { class: "seg" }, CHANNELS.map(([k, l]) => h("button", { type: "button", "aria-pressed": String(vw.channel === k), onclick: () => { vw.channel = k; this.viewer?.set({ channel: k }); this.save(); this.refreshTools(); } }, l))),
-      h("label", { class: "mat-range" }, h("span", { class: "faint" }, "Repeat"), h("input", { type: "range", min: 1, max: 6, step: 1, value: vw.tiling,
+      r.tile ? h("div", { class: "seg", title: "Hides the repeat the way the exported Unity shader and Blender material do" },
+        [[0, "Plain"], [1, "Macro"], [2, "Hex"]].map(([k, l]) => h("button", { type: "button", "aria-pressed": String(this.antiView(r) === k),
+          onclick: (e) => { this.antiPick = k; this.viewer?.set({ anti: k }); e.target.parentElement.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === k))); } }, l))) : null,
+      h("label", { class: "mat-range" }, h("span", { class: "faint" }, "Repeat"), h("input", { type: "range", min: 1, max: 12, step: 1, value: vw.tiling,
         oninput: (e) => { vw.tiling = +e.target.value; this.viewer?.set({ tiling: vw.tiling }); this.save(); } })));
     this.toolsEl = tools;
     append(wrap, h("div", { class: "mat-stage" }, canvas, tools,
@@ -375,7 +378,7 @@ class MaterialsView {
     append(wrap, h("div", { class: "mat-maps" }, ["basecolor", "normal", "height", "roughness", "ao", "metallic", "tilesheet"].filter((k) => pv[k]).map((k) =>
       h("a", { class: "mat-map", href: file(pv[k]), target: "_blank", title: "Open full size" }, h("img", { src: file(pv[k], 256), alt: "", loading: "lazy" }),
         h("span", {}, { basecolor: "Base colour", normal: "Normal (OpenGL)", height: "Height", roughness: "Roughness", ao: "AO", metallic: "Metal", tilesheet: "Tiling check 2×2" }[k])))));
-    if (r.state === "done") append(wrap, this.adjustEl(r), this.exportEl(r));
+    if (r.state === "done") append(wrap, this.adjustEl(r), this.realismEl(r), this.exportEl(r));
     return wrap;
   }
 
@@ -391,11 +394,73 @@ class MaterialsView {
     try { this.viewer = new MaterialViewer(canvas); } catch (e) { console.error(e); return; }
     if (!this.viewer.ok) { canvas.replaceWith(h("p", { class: "muted" }, "This window has no WebGL 2, so the 3D preview is off. The maps below are fine.")); return; }
     const o = r.options || {};
-    this.viewer.set({ tiling: this.view.tiling, channel: this.view.channel, normalScale: 1, metalAll: o.metal === "all" });
+    this.viewer.set({ tiling: this.view.tiling, channel: this.view.channel, normalScale: 1, metalAll: o.metal === "all", anti: this.antiView(r) });
     this.viewer.setShape(this.view.shape);
     const pv = r.previews || {};
     const u = (k) => pv[k] ? file(pv[k]) + "&v=" + (r.finished || 0) + (r.options?.metal || "") : null;
     this.viewer.load({ basecolor: u("basecolor"), normal: u("normal"), roughness: u("roughness"), ao: u("ao"), height: u("height"), metallic: u("metallic") });
+  }
+
+  antiView(r) {
+    if (!r.tile) return 0;
+    if (this.antiPick != null && this.antiFor === r.id) return this.antiPick;
+    this.antiFor = r.id; this.antiPick = null;
+    return { hex: 2, macro: 1 }[r.anti_tiling_mode] || 0;
+  }
+
+  realismEl(r) {
+    const o = { ...(r.options || {}) };
+    const apply = async (patch) => {
+      Object.assign(o, patch);
+      try { this.select(await api.post("/api/materials/export", { id: r.id, options: patch })); } catch (e) { errorToast(e); }
+    };
+    const s = (label, key, help) => {
+      const out = h("output", { class: "num" }, `${Math.round((o[key] || 0) * 100)} %`);
+      const range = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: o[key] || 0, "aria-label": label,
+        oninput: () => { out.textContent = `${Math.round(range.value * 100)} %`; }, onchange: () => apply({ [key]: parseFloat(range.value) }) });
+      return h("label", { class: "field", title: help }, h("span", { class: "row", style: { justifyContent: "space-between" } }, label, out), range);
+    };
+    const hex = (c) => "#" + (c || [0.23, 0.19, 0.15]).map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+    const items = this.st?.items || [];
+    const family = items.filter((i) => i.id !== r.id && i.state === "done" && (i.variant_of === r.id || (r.variant_of && (i.id === r.variant_of || i.variant_of === r.variant_of))));
+    const wearOn = ["wear_dirt", "wear_edges", "wear_stains", "wear_moss"].some((k) => (o[k] || 0) > 0);
+    const vary = { count: 2, strength: 0.5, ...(this.vary || {}) };
+    this.vary = vary;
+    const antiNames = { hex: "hex tiling + macro", macro: "macro variation only", off: "off" };
+    return h("details", { class: "panel panel-pad mat-adjust", open: this.realOpen !== false, ontoggle: (e) => { this.realOpen = e.target.open; } },
+      h("summary", {}, icon("chevron-right", "chev"), h("strong", {}, "Realism"), h("span", { class: "faint" }, " wear, variations and hiding the repeat")),
+      h("div", { style: { display: "grid", gap: "14px", marginTop: "10px" } },
+        h("div", { style: { display: "grid", gap: "8px" } },
+          h("span", { class: "label-sm" }, "Wear and grime ", h("small", { class: "faint" }, "baked into the maps, still seamless")),
+          h("div", { class: "grid2" },
+            s("Dirt in the crevices", "wear_dirt", "Darker and more matte in the joints and occluded spots, more in some areas than others."),
+            s("Worn edges", "wear_edges", "Raised corners and ridges get lighter, smoother and chipped."),
+            s("Stains", "wear_stains", "Big soft rain marks, damp patches and colour shifts. They repeat with the texture, so keep them low on big floors and let anti-tiling do the large-scale variation."),
+            s("Moss", "wear_moss", "Green moss and damp in the crevices, in patches. For stone, brick and wood outdoors."),
+            s("Patch size", "wear_scale", "Fine speckle (left) or big blotches (right).")),
+          h("div", { class: "row", style: { gap: "8px", alignItems: "center", flexWrap: "wrap" } },
+            h("label", { class: "row", style: { gap: "6px", alignItems: "center" } }, h("span", { class: "faint" }, "Dirt colour"),
+              h("input", { type: "color", value: hex(o.wear_dirt_color), "aria-label": "Dirt colour", onchange: (e) => apply({ wear_dirt_color: e.target.value }) })),
+            btn("New random pattern", () => apply({ wear_seed: Math.floor(Math.random() * 2 ** 31) }), { cls: "small ghost", ico: "dices", disabled: !wearOn }),
+            wearOn ? btn("Clear wear", () => apply({ wear_dirt: 0, wear_edges: 0, wear_stains: 0, wear_moss: 0 }), { cls: "small ghost", ico: "eraser" }) : null)),
+        r.tile ? h("div", { style: { display: "grid", gap: "8px" } },
+          h("span", { class: "label-sm" }, "Hide the repeat in Unity and Blender ", h("small", { class: "faint" }, `now: ${antiNames[r.anti_tiling_mode] || "off"}`)),
+          h("div", { class: "seg" }, [["auto", "Auto"], ["hex", "Hex tiling"], ["macro", "Macro only"], ["off", "Off"]].map(([k, l]) =>
+            h("button", { type: "button", "aria-pressed": String((o.anti_tiling || "auto") === k), onclick: () => { this.antiPick = null; apply({ anti_tiling: k }); } }, l))),
+          h("small", { class: "faint" }, "Hex tiling breaks the grid on ground, rock, grass, sand and plaster, but cuts the joints of bricks, tiles, planks and cobbles: those get macro variation only (soft light and dark areas and a big copy of the texture). Auto picks by the name. Unity gets ", h("code", {}, `${r.name}_antitile.mat`), " with the Atelier/Anti-Tiling Standard shader (Built-in pipeline); it can also darken walls near the ground.")) : null,
+        r.tile ? h("div", { style: { display: "grid", gap: "8px" } },
+          h("span", { class: "label-sm" }, "Variations ", h("small", { class: "faint" }, "new versions of this material, mixed in by big patches")),
+          h("div", { class: "row", style: { gap: "10px", alignItems: "end", flexWrap: "wrap" } },
+            h("label", { class: "field" }, h("span", {}, "How many"), sel([["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]], String(vary.count), (v) => { vary.count = +v; })),
+            h("label", { class: "field", style: { minWidth: "180px" } }, h("span", {}, "How different"),
+              h("input", { type: "range", min: 0.25, max: 0.8, step: 0.05, value: vary.strength, onchange: (e) => { vary.strength = +e.target.value; } })),
+            btn("Make variations", async () => {
+              try { await api.post("/api/materials/variations", { id: r.id, count: vary.count, strength: vary.strength }); toast("Painting variations; each becomes a material of its own (about a minute each).", "info"); }
+              catch (e) { errorToast(e); }
+            }, { cls: "small primary", ico: "copy" })),
+          family.length ? h("label", { class: "field" }, h("span", {}, "Mix in Unity with"),
+            sel([["", "No variation"], ...family.map((i) => [i.id, i.name])], o.mix_with || "", (v) => apply({ mix_with: v || null }))) : null,
+          h("small", { class: "faint" }, "Z-Image Turbo repaints this texture (still seamless) and Tatami makes each one's maps. The first one is mixed into the anti-tiling material automatically.")) : null));
   }
 
   renderProgress() {
@@ -476,11 +541,11 @@ class MaterialsView {
   exportEl(r) {
     const targets = this.st.targets;
     const files = r.files || {};
-    const groups = { unity: "Unity Built-in / VRChat", urp: "Unity URP", hdrp: "Unity HDRP", unreal: "Unreal", gltf: "glTF", maps: "Plain maps", blender: "Blender" };
+    const groups = { unity: "Unity Built-in / VRChat", urp: "Unity URP", hdrp: "Unity HDRP", poiyomi: "Poiyomi Toon", liltoon: "lilToon", unreal: "Unreal", gltf: "glTF", maps: "Plain maps", blender: "Blender" };
     const by = {};
     for (const [k, f] of Object.entries(files)) { const g = k.split("/")[0]; if (groups[g]) (by[g] = by[g] || []).push(f); }
     const dest = h("input", { type: "text", placeholder: "Your Unity project (or its Assets folder)", value: this.lastUnity || "", "aria-label": "Unity project folder" });
-    const which = sel(["unity", "urp", "hdrp"].map((k) => [k, targets[k].split(" (")[0]]), r.targets.includes("urp") && !r.targets.includes("unity") ? "urp" : "unity", () => {});
+    const which = sel(["unity", "urp", "hdrp", "poiyomi", "liltoon"].map((k) => [k, targets[k].split(" (")[0]]), ["poiyomi", "liltoon", "urp"].find((k) => r.targets.includes(k)) && !r.targets.includes("unity") ? ["poiyomi", "liltoon", "urp"].find((k) => r.targets.includes(k)) : "unity", () => {});
     return h("div", { class: "panel panel-pad mat-export" },
       h("div", { class: "row", style: { justifyContent: "space-between", alignItems: "center" } }, h("strong", {}, "Exports"),
         h("div", { class: "row", style: { gap: "6px" } },

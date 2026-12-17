@@ -36,4 +36,6 @@ Atelier doesn't include any of these. It talks to them, or downloads them only w
 - **Tile ControlNets** such as `noob-sdxl-controlnet-tile` and checkpoints such as Prefect Illustrious are downloaded by you; each keeps its creator's license.
 - **Comfy Tatami** (Apache-2.0) by Comfy-Org: the five material LoRAs, Marigold V2 conditionings and VAEs, and the int8 Qwen-Image-Edit-2509 repack, downloaded from Hugging Face (Comfy-Org/Comfy-Tatami) when you set up the Materials page. Built on **Qwen-Image-Edit-2509** (Apache-2.0, Alibaba Qwen team) and **Marigold** (Apache-2.0, PRS-ETH).
 - **Z-Image Turbo** (Apache-2.0, Tongyi-MAI), the Comfy-Org repack downloaded from Hugging Face (Comfy-Org/z_image_turbo) for the Materials page's textures from a prompt.
+- **Hex tiling** in the Atelier/Anti-Tiling Standard shader, the 3D preview and the Blender script follows the method in Morten S. Mikkelsen, "Practical Real-Time Hex-Tiling", JCGT 11(2), 2022; Atelier's code is its own.
+- **Poiyomi Toon** (Poiyomi, MIT) and **lilToon** (lilxyzw, MIT) are not included: Atelier writes materials that reference their shaders by GUID, for projects that already have them.
 - **Models from Civitai or Hugging Face.** Each model has its own license and usage terms, set by its creator. You're responsible for following them.

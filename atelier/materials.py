@@ -45,6 +45,8 @@ from typing import TYPE_CHECKING, Any
 from . import __version__, winutil
 from .comfy.client import ComfyError
 from .comfy.jobs import Job
+from .antitile import (BLENDER_HEX, SHADER_FILE, SHADER_GUID, SHADER_META, UNITY_SHADER, auto_mode,
+                       unity_antitile_material)
 from .graph import Graph, Ref
 from .util import clamp, read_json, sanitize_filename, write_json_atomic
 from .video import VFile
@@ -117,6 +119,8 @@ TARGETS = {
     "unity": "Unity Built-in / VRChat (Standard shader)",
     "urp": "Unity URP (Lit)",
     "hdrp": "Unity HDRP (Lit, mask map)",
+    "poiyomi": "Poiyomi Toon (VRChat avatars)",
+    "liltoon": "lilToon (VRChat avatars)",
     "unreal": "Unreal Engine (ORM, DirectX normal)",
     "blender": "Blender (Principled BSDF, script included)",
     "gltf": "glTF / three.js / Godot",
@@ -134,6 +138,11 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     "normal_strength": 1.0, "height_contrast": 1.0, "rough_contrast": 1.0, "rough_offset": 0.0, "ao_strength": 1.0,
     "metal": "none", "metal_value": 1.0, "metal_polish": 0.0, "metal_soften": 0.6, "base_saturation": 1.0,
     "base_brightness": 1.0, "base_from": "tatami", "pad": True, "keep_alpha": True,
+    # wear and grime, baked into the maps (0 = off)
+    "wear_dirt": 0.0, "wear_edges": 0.0, "wear_stains": 0.0, "wear_moss": 0.0, "wear_scale": 0.5, "wear_seed": 7,
+    "wear_dirt_color": [0.23, 0.19, 0.15],
+    # hiding the repeat in the engine: auto (hex for organic surfaces, macro for bricks/tiles/planks), hex, macro, off
+    "anti_tiling": "auto", "mix_with": None,
 }
 STATE_ACTIVE = ("preparing", "running", "finishing")
 _VERSION = re.compile(r"_v(\d{2,})$")
@@ -208,6 +217,25 @@ def build_texture(*, prompt: str, size: int, seed: int, count: int, tile: bool, 
     ks = g.add("KSampler", model=model, positive=pos, negative=neg, latent_image=lat, seed=seed, steps=TEXT_STEPS,
                cfg=1.0, sampler_name="res_multistep", scheduler="simple", denoise=1.0)
     g.stage(ks, "Painting the texture", 10)
+    dec = g.add("VAEDecode", samples=ks, vae=vae)
+    g.stage(dec, "Decoding", 1)
+    g.add("SaveImage", images=dec, filename_prefix=prefix)
+    return g.result()
+
+
+def build_variations(*, image: str, prompt: str, seed: int, count: int, denoise: float, tile: bool,
+                     prefix: str) -> tuple[dict[str, Any], list]:
+    """New versions of a texture: the same picture repainted at ``denoise`` with Z-Image Turbo, tiling kept."""
+    g = Graph()
+    model, clip, vae = _zimage(g, tile)
+    pos = g.add("CLIPTextEncode", text=prompt, clip=clip)
+    neg = g.add("ConditioningZeroOut", conditioning=pos)
+    lat: Ref = g.add("VAEEncode", pixels=g.add("LoadImage", image=image), vae=vae)
+    if count > 1:
+        lat = g.add("RepeatLatentBatch", samples=lat, amount=count)
+    ks = g.add("KSampler", model=model, positive=pos, negative=neg, latent_image=lat, seed=seed, steps=TEXT_STEPS,
+               cfg=1.0, sampler_name="res_multistep", scheduler="simple", denoise=denoise)
+    g.stage(ks, "Painting variations", 10)
     dec = g.add("VAEDecode", samples=ks, vae=vae)
     g.stage(dec, "Decoding", 1)
     g.add("SaveImage", images=dec, filename_prefix=prefix)
@@ -320,7 +348,57 @@ def unity_material(name: str, pipeline: str, guids: dict[str, str | None], *, ti
     return "\n".join(lines)
 
 
-def blender_script(name: str, maps: dict[str, str], *, tiling: float = 1.0, displacement: float = 0.03) -> str:
+POIYOMI_GUID = "e9f30272e2d12c945851329f504df73d"   # .poiyomi/Poiyomi Toon (Poiyomi 9 and 10)
+LILTOON_GUID = "df12117ecd77c31469c224178886498e"   # lilToon (lts.shader)
+
+
+def toon_material(name: str, kind: str, guids: dict[str, str | None], *, tiling: float = 1.0,
+                  hextile: bool = False, alpha: bool = False) -> str:
+    """A .mat for Poiyomi Toon or lilToon with Atelier's maps in their slots (the shader fills in the rest)."""
+    def tex(prop: str, guid: str | None) -> list[str]:
+        ref = f"{{fileID: 2800000, guid: {guid}, type: 3}}" if guid else "{fileID: 0}"
+        return [f"    - {prop}:", f"        m_Texture: {ref}", f"        m_Scale: {{x: {tiling:g}, y: {tiling:g}}}",
+                "        m_Offset: {x: 0, y: 0}"]
+    if kind == "poiyomi":
+        shader = f"{{fileID: 4800000, guid: {POIYOMI_GUID}, type: 3}}"
+        kw = ["MOCHIE_PBR", "PROP_MOCHIEMETALLICMAPS"] + (["PROP_BUMPMAP"] if guids.get("normal") else []) \
+            + (["PROP_LIGHTINGAOMAPS"] if guids.get("ao") else []) + (["_STOCHASTICMODE_HEXTILE"] if hextile else [])
+        texs = (tex("_MainTex", guids.get("albedo")) + tex("_BumpMap", guids.get("normal"))
+                + tex("_MochieMetallicMaps", guids.get("packed")) + tex("_LightingAOMaps", guids.get("ao")))
+        floats = {"_BumpScale": 1, "_MochieBRDF": 1, "_MochieMetallicMultiplier": 1, "_MochieRoughnessMultiplier": 1,
+                  "_MochieMetallicMapsMetallicChannel": 0, "_MochieMetallicMapsRoughnessChannel": 1,
+                  "_MochieMetallicMapsReflectionMaskChannel": 2, "_MochieMetallicMapsSpecularMaskChannel": 3,
+                  "_MochieReflectionStrength": 1, "_MochieSpecularStrength": 1, "_LightDataAOStrengthR": 1,
+                  "_StochasticMode": 1 if hextile else 0,
+                  "_MainTexStochastic": int(hextile), "_BumpMapStochastic": int(hextile),
+                  "_MochieMetallicMapsStochastic": int(hextile)}
+        if alpha:
+            floats.update({"_Mode": 1, "_Cutoff": 0.5})
+    else:
+        shader = f"{{fileID: 4800000, guid: {LILTOON_GUID}, type: 3}}"
+        kw = []
+        texs = (tex("_MainTex", guids.get("albedo")) + tex("_BumpMap", guids.get("normal"))
+                + tex("_SmoothnessTex", guids.get("smoothness")) + tex("_MetallicGlossMap", guids.get("metallic"))
+                + tex("_ShadowBorderMask", guids.get("ao")))
+        floats = {"_UseBumpMap": 1 if guids.get("normal") else 0, "_BumpScale": 1,
+                  "_UseReflection": 1, "_Smoothness": 1, "_Metallic": 1, "_Reflectance": 0.04,
+                  "_ApplySpecular": 1, "_ApplyReflection": 0, "_UseShadow": 1}
+        if alpha:
+            floats.update({"_TransparentMode": 1, "_Cutoff": 0.5})
+    lines = ["%YAML 1.1", "%TAG !u! tag:unity3d.com,2011:", "--- !u!21 &2100000", "Material:", "  serializedVersion: 8",
+             "  m_ObjectHideFlags: 0", "  m_CorrespondingSourceObject: {fileID: 0}", "  m_PrefabInstance: {fileID: 0}",
+             "  m_PrefabAsset: {fileID: 0}", f"  m_Name: {name}", f"  m_Shader: {shader}",
+             f"  m_ValidKeywords: [{', '.join(kw)}]" if kw else "  m_ValidKeywords: []", "  m_InvalidKeywords: []",
+             "  m_LightmapFlags: 4", "  m_EnableInstancingVariants: 0", "  m_DoubleSidedGI: 0",
+             f"  m_CustomRenderQueue: {2450 if alpha else -1}", "  stringTagMap: {}", "  disabledShaderPasses: []",
+             "  m_SavedProperties:", "    serializedVersion: 3", "    m_TexEnvs:", *texs, "    m_Ints: []", "    m_Floats:",
+             *[f"    - {k}: {v:g}" for k, v in floats.items()], "    m_Colors:", "    - _Color: {r: 1, g: 1, b: 1, a: 1}",
+             "  m_BuildTextureStacks: []", ""]
+    return "\n".join(lines)
+
+
+def blender_script(name: str, maps: dict[str, str], *, tiling: float = 1.0, displacement: float = 0.03,
+                   anti_tiling: str = "off") -> str:
     """A script for Blender's Text Editor (or ``blender --python``): builds the material from the maps/ folder."""
     files = {k: Path(v).name for k, v in maps.items()}
     return f'''# Made by Atelier {__version__}. In Blender: Scripting tab > Open this file > Run Script.
@@ -332,6 +410,11 @@ import bpy
 NAME = {name!r}
 TILING = {tiling!r}          # how often the texture repeats across the object's UVs
 DISPLACEMENT = {displacement!r}  # metres; used by Cycles when the material's displacement is on
+# Hides the repeat on big surfaces: "hex" (ground, rock, plaster, grass), "macro" (light and dark areas only,
+# right for bricks, tiles and planks, whose joints hex tiling would cut) or "off".
+ANTI_TILING = {anti_tiling!r}
+MACRO_STRENGTH = 0.5
+HEX_SIZE = 1.0               # hexagons per texture repeat
 HERE = os.path.dirname(os.path.abspath(bpy.context.space_data.text.filepath if bpy.context.space_data and
                        getattr(bpy.context.space_data, "text", None) and bpy.context.space_data.text.filepath else __file__))
 FILES = {files!r}
@@ -342,51 +425,64 @@ def image(key, colour):
     img = bpy.data.images.load(path, check_existing=True)
     img.colorspace_settings.name = "sRGB" if colour else "Non-Color"
     return img
-
+''' + BLENDER_HEX + '''
 
 def build():
     mat = bpy.data.materials.get(NAME) or bpy.data.materials.new(NAME)
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
-    out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (900, 0)
-    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (500, 0)
+    out = nt.nodes.new("ShaderNodeOutputMaterial"); out.location = (1400, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled"); bsdf.location = (1000, 0)
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
-    coord = nt.nodes.new("ShaderNodeTexCoord"); coord.location = (-900, 0)
-    mapping = nt.nodes.new("ShaderNodeMapping"); mapping.location = (-700, 0)
+    coord = nt.nodes.new("ShaderNodeTexCoord"); coord.location = (-1100, 0)
+    mapping = nt.nodes.new("ShaderNodeMapping"); mapping.location = (-900, 0)
     mapping.inputs["Scale"].default_value = (TILING, TILING, 1)
     nt.links.new(coord.outputs["UV"], mapping.inputs["Vector"])
-    y = 400
+    hexnode = None
+    if ANTI_TILING == "hex":
+        hexnode = nt.nodes.new("ShaderNodeGroup"); hexnode.node_tree = hex_group(); hexnode.location = (-700, 0)
+        hexnode.inputs["Hex size"].default_value = HEX_SIZE
+        nt.links.new(mapping.outputs["Vector"], hexnode.inputs["UV"])
+    y = 900
 
     def tex(key, colour, label):
+        """The map's colour socket: one Image Texture, or three blended ones with hex tiling."""
         nonlocal y
+        if hexnode is not None:
+            sock = hex_sample(nt, hexnode, image(key, colour), label, -400, y); y -= 820
+            return sock
         node = nt.nodes.new("ShaderNodeTexImage"); node.location = (-400, y); y -= 280
         node.image = image(key, colour); node.label = label
         nt.links.new(mapping.outputs["Vector"], node.inputs["Vector"])
-        return node
+        return node.outputs["Color"]
 
     if "basecolor" in FILES:
-        nt.links.new(tex("basecolor", True, "Base colour").outputs["Color"], bsdf.inputs["Base Color"])
+        col = tex("basecolor", True, "Base colour")
+        if ANTI_TILING in ("hex", "macro"):
+            col = macro_variation(nt, col, mapping.outputs["Vector"], MACRO_STRENGTH, 300, 600)
+        nt.links.new(col, bsdf.inputs["Base Color"])
     if "roughness" in FILES:
-        nt.links.new(tex("roughness", False, "Roughness").outputs["Color"], bsdf.inputs["Roughness"])
+        nt.links.new(tex("roughness", False, "Roughness"), bsdf.inputs["Roughness"])
     if "metallic" in FILES:
-        nt.links.new(tex("metallic", False, "Metallic").outputs["Color"], bsdf.inputs["Metallic"])
+        nt.links.new(tex("metallic", False, "Metallic"), bsdf.inputs["Metallic"])
     if "normal_gl" in FILES:
-        nmap = nt.nodes.new("ShaderNodeNormalMap"); nmap.location = (150, -300)
-        nt.links.new(tex("normal_gl", False, "Normal (OpenGL)").outputs["Color"], nmap.inputs["Color"])
+        nmap = nt.nodes.new("ShaderNodeNormalMap"); nmap.location = (700, -300)
+        nt.links.new(tex("normal_gl", False, "Normal (OpenGL)"), nmap.inputs["Color"])
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
-    if "ao" in FILES:
-        tex("ao", False, "Ambient occlusion (for baking or glTF export)")
     if "height" in FILES:
-        disp = nt.nodes.new("ShaderNodeDisplacement"); disp.location = (500, -450)
+        disp = nt.nodes.new("ShaderNodeDisplacement"); disp.location = (1000, -500)
         disp.inputs["Midlevel"].default_value = 0.5
         disp.inputs["Scale"].default_value = DISPLACEMENT
-        nt.links.new(tex("height", False, "Height").outputs["Color"], disp.inputs["Height"])
+        nt.links.new(tex("height", False, "Height"), disp.inputs["Height"])
         nt.links.new(disp.outputs["Displacement"], out.inputs["Displacement"])
         try:
             mat.displacement_method = "BOTH"
         except (AttributeError, TypeError):
             pass
+    if "ao" in FILES:
+        node = nt.nodes.new("ShaderNodeTexImage"); node.location = (-400, y)
+        node.image = image("ao", False); node.label = "Ambient occlusion (for baking or glTF export)"
     return mat
 
 
@@ -432,6 +528,17 @@ def readme(name: str, rec: dict[str, Any], files: dict[str, str], targets: list[
                   "- Poiyomi and lilToon: albedo in the main texture, normal in Normal Map; for metal and gloss use "
                   "`maps/metallic.png` and `maps/roughness.png` (invert roughness where the shader asks for smoothness).",
                   "- Crunch compression off for the normal map; BC5 or BC7 keeps it clean.", ""]
+    if "poiyomi" in targets or "liltoon" in targets:
+        lines += ["## Poiyomi Toon and lilToon (VRChat avatars)", "",
+                  "`unity_poiyomi/` and `unity_liltoon/` each have a ready `.mat` with the maps in place; copy the folder "
+                  "into a project that has the shader installed (Poiyomi 9 or 10, lilToon 1.x), or use **Export to Unity "
+                  "project** in Atelier.", "",
+                  "- Poiyomi: albedo in Main Texture, normal in Normal Map, Reflections & Specular on with the packed map "
+                  "(R metallic, G smoothness, B reflection mask, A specular mask), AO in R of Light Data's AO Maps. "
+                  "Tiling materials with hex anti-tiling use Poiyomi's own Hextile stochastic sampling. Lock the "
+                  "material before uploading, as usual.",
+                  "- lilToon: albedo in Main Color, Normal Map on, Reflection on with the smoothness and metallic maps, "
+                  "AO in the shadow's AO map (Shadow on).", ""]
     if "hdrp" in targets:
         lines += ["## Unity HDRP", "", "`unity_hdrp/maskmap`: R metallic, G AO, B detail mask (white), A smoothness. "
                   "sRGB off. Normal: Texture Type Normal map. Height (16-bit) goes in the Height Map slot.", ""]
@@ -731,6 +838,57 @@ class MaterialStudio:
         job = self._submit(graph, stages, title="Making a texture tile", run=run)
         return {"job": job.id, "run": rid}
 
+    # -- variations ----------------------------------------------------------------------------------------------
+    def start_variations(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Repaint a finished material's picture a few times and make each into a material of its own, to mix."""
+        self._need("zimage")
+        self._need("tatami")
+        rec = self._item(str(body.get("id") or ""))
+        if rec.get("state") != "done":
+            raise MaterialError("This material isn't finished yet.", "invalid")
+        if rec.get("atlas"):
+            raise MaterialError("Variations are for tiling textures, not UV atlases.", "invalid")
+        src_path = rec.get("source_copy") or rec["source"]
+        if not Path(src_path).is_file():
+            raise MaterialError("The material's source picture is gone.", "invalid")
+        count = int(clamp(body.get("count", 2), 1, 4, 2, int))
+        denoise = round(clamp(body.get("strength", 0.5), 0.2, 0.9, 0.5), 2)
+        seed = self._seed(body.get("seed"))
+        rid = uuid.uuid4().hex[:10]
+        inp = self.app.comfy_paths().input / "atelier" / "materials" / f"vary-{rid}.png"
+        size = rec.get("work_size") or 0
+        self.worker("prepare", {"src": src_path, "out": str(inp), "size": min(int(size), 2048) if size else 2048},
+                    timeout=600)
+        subject = rec.get("prompt") or rec["name"].replace("_", " ")
+        prompt = subject if len(subject) >= 120 else TEXTURE_PROMPT_HINT.format(subject=subject.rstrip("."))
+        graph, stages = build_variations(image=f"atelier/materials/{inp.name}", prompt=prompt, seed=seed, count=count,
+                                         denoise=denoise, tile=bool(rec.get("tile", True)),
+                                         prefix=f"atelier/material_textures/var_{rid}")
+        run = {"id": rid, "kind": "variations", "parent": rec["id"], "seed": seed, "count": count}
+        job = self._submit(graph, stages, title=f"Variations of {rec['name']}", run=run)
+        return {"job": job.id, "run": rid, "seed": seed}
+
+    def _variations_done(self, run: dict[str, Any], job: Job) -> None:
+        if job.state != "done":
+            raise MaterialError(job.error or "The variations weren't painted.")
+        parent = self._item(run["parent"])
+        siblings = {i["name"] for i in self.items}
+        made = []
+        letters = "bcdefghijklmnopqrstuvwxyz"
+        for p in self._outputs(job):
+            src = self.open({"path": str(p)})
+            name = next(f"{parent['name']}_{c}" for c in letters if f"{parent['name']}_{c}" not in siblings)
+            siblings.add(name)
+            opts = {**parent["options"], "mix_with": None}
+            rec = self._start_material(src, {"maps": parent["maps"], "tile": parent.get("tile", True), "name": name,
+                                             "targets": parent["targets"], "options": opts,
+                                             "work_size": parent.get("work_size"), "prompt": parent.get("prompt"),
+                                             "variant_of": parent["id"]})
+            made.append(rec["name"])
+        self.app.gallery.invalidate()
+        self.app.bus.publish("toast", {"message": f"Making {len(made)} variation material(s): {', '.join(made)}",
+                                       "level": "info"})
+
     # -- picture to material -----------------------------------------------------------------------------------
     def start_material(self, body: dict[str, Any]) -> dict[str, Any]:
         self._need("tatami")
@@ -763,7 +921,8 @@ class MaterialStudio:
                "state": "running", "message": "", "maps": maps, "tile": tile, "atlas": atlas, "work_size": size,
                "width": out_size[0], "height": out_size[1], "work": [info["width"], info["height"]],
                "targets": targets, "options": options, "island_mask": str(island) if atlas else None,
-               "input": str(inp), "raw": {}, "folder": None, "files": {}, "previews": {}, "metal_mask": None}
+               "input": str(inp), "raw": {}, "folder": None, "files": {}, "previews": {}, "metal_mask": None,
+               "prompt": str(body.get("prompt") or "")[:600] or None, "variant_of": body.get("variant_of")}
         graph, stages = build_tatami(image=f"atelier/materials/{inp.name}", maps=maps, tile=tile,
                                      prefix=f"atelier/materials_raw/{mid}")
         run = {"id": mid, "kind": "material"}
@@ -785,12 +944,25 @@ class MaterialStudio:
         raw = raw if isinstance(raw, dict) else {}
         num = {"normal_strength": (0, 4), "height_contrast": (0, 4), "rough_contrast": (0, 4), "rough_offset": (-1, 1),
                "ao_strength": (0, 3), "metal_value": (0, 1), "metal_polish": (0, 1), "metal_soften": (0, 8),
-               "base_saturation": (0, 2), "base_brightness": (0.2, 2)}
+               "base_saturation": (0, 2), "base_brightness": (0.2, 2), "wear_dirt": (0, 1), "wear_edges": (0, 1),
+               "wear_stains": (0, 1), "wear_moss": (0, 1), "wear_scale": (0, 1)}
         for k, (lo, hi) in num.items():
             if k in raw:
                 o[k] = round(clamp(raw[k], lo, hi, DEFAULT_OPTIONS[k]), 3)
         if raw.get("metal") in ("none", "all", "mask"):
             o["metal"] = raw["metal"]
+        if "wear_seed" in raw:
+            o["wear_seed"] = int(clamp(raw["wear_seed"], 0, 2**31 - 1, 7, int))
+        col = raw.get("wear_dirt_color")
+        if isinstance(col, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", col.strip()):
+            h = col.strip().lstrip("#")
+            col = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        if isinstance(col, list) and len(col) == 3:
+            o["wear_dirt_color"] = [round(clamp(c, 0, 1, 0.2), 3) for c in col]
+        if raw.get("anti_tiling") in ("auto", "hex", "macro", "off"):
+            o["anti_tiling"] = raw["anti_tiling"]
+        if "mix_with" in raw:
+            o["mix_with"] = str(raw["mix_with"])[:16] if raw["mix_with"] else None
         if raw.get("base_from") in ("tatami", "source"):
             o["base_from"] = raw["base_from"]
         for k in ("pad", "keep_alpha"):
@@ -812,6 +984,8 @@ class MaterialStudio:
                 self._texture_done(run, job)
             elif kind == "heal":
                 self._heal_done(run, job)
+            elif kind == "variations":
+                self._variations_done(run, job)
         except MaterialError as exc:
             self._fail(run, exc.message)
         except Exception as exc:  # noqa: BLE001
@@ -846,7 +1020,7 @@ class MaterialStudio:
         then = run.get("then")
         if then and pics:
             try:
-                rec = self._start_material(pics[0], {**then, "tile": run.get("tile", True)})
+                rec = self._start_material(pics[0], {**then, "tile": run.get("tile", True), "prompt": run.get("prompt")})
                 self.app.bus.publish("toast", {"message": f"Texture painted; making the material {rec['name']}…",
                                                "level": "info"})
             except MaterialError as exc:
@@ -903,6 +1077,22 @@ class MaterialStudio:
         self._save_db()
         self._publish(rec)
         self.app.bus.publish("toast", {"message": f"Material {rec['name']} is ready", "level": "success"})
+        self._link_variation(rec)
+
+    def _link_variation(self, rec: dict[str, Any]) -> None:
+        """The first finished variation becomes the one its material mixes with, so the anti-tiling .mat uses it."""
+        pid = rec.get("variant_of")
+        if not pid:
+            return
+        try:
+            parent = self._item(pid)
+        except MaterialError:
+            return
+        if parent.get("state") == "done" and not (parent.get("options") or {}).get("mix_with"):
+            try:
+                self.export({"id": pid, "options": {"mix_with": rec["id"]}})
+            except MaterialError:
+                log.warning("Couldn't link variation %s to %s", rec["id"], pid)
 
     def _new_folder(self, name: str) -> Path:
         root = self.output_root()
@@ -919,7 +1109,8 @@ class MaterialStudio:
     def _finish(self, rec: dict[str, Any]) -> None:
         """Turn the raw maps into the deliverables (again, after a settings change)."""
         folder = Path(rec["folder"])
-        for sub in ("maps", "unity_builtin", "unity_urp", "unity_hdrp", "unreal", "gltf", ".preview"):
+        for sub in ("maps", "unity_builtin", "unity_urp", "unity_hdrp", "unity_poiyomi", "unity_liltoon", "unreal", "gltf",
+                    ".preview"):
             shutil.rmtree(folder / sub, ignore_errors=True)
         o = rec["options"]
         base_from = rec.get("source_copy") if o.get("base_from") == "source" else None
@@ -928,7 +1119,7 @@ class MaterialStudio:
         res = self.worker("finish", {"raw": rec["raw"], "out_dir": str(folder), "stem": rec["name"],
                                      "size": [rec["width"], rec["height"]], "options": o, "targets": rec["targets"],
                                      "island_mask": rec.get("island_mask") if rec.get("atlas") else None,
-                                     "metal_mask": rec.get("metal_mask"), "basecolor_from": base_from,
+                                     "metal_mask": rec.get("metal_mask"), "basecolor_from": base_from, "tile": bool(rec.get("tile")),
                                      "preview_dir": str(folder / ".preview")}, timeout=1800)
         files = res["files"]
         self._write_extras(rec, folder, files)
@@ -936,10 +1127,27 @@ class MaterialStudio:
         rec["previews"] = res["previews"]
         rec["stats"] = res.get("stats") or {}
 
+    def anti_tiling_mode(self, rec: dict[str, Any]) -> str:
+        if not rec.get("tile") or rec.get("atlas"):
+            return "off"
+        mode = (rec.get("options") or {}).get("anti_tiling", "auto")
+        return auto_mode(rec.get("name"), rec.get("prompt"), rec.get("source_name")) if mode == "auto" else mode
+
+    def _mix_partner(self, rec: dict[str, Any]) -> dict[str, Any] | None:
+        oid = (rec.get("options") or {}).get("mix_with")
+        if not oid or oid == rec["id"]:
+            return None
+        other = next((i for i in self.items if i["id"] == oid), None)
+        if not other or other.get("state") != "done" or "unity" not in (other.get("targets") or []):
+            return None
+        return other
+
     def _write_extras(self, rec: dict[str, Any], folder: Path, files: dict[str, str]) -> None:
         name = rec["name"]
+        anti = self.anti_tiling_mode(rec)
         alpha = bool(rec.get("atlas") and rec["options"].get("keep_alpha", True))
-        for t, sub in (("unity", "unity_builtin"), ("urp", "unity_urp"), ("hdrp", "unity_hdrp")):
+        for t, sub in (("unity", "unity_builtin"), ("urp", "unity_urp"), ("hdrp", "unity_hdrp"),
+                       ("poiyomi", "unity_poiyomi"), ("liltoon", "unity_liltoon")):
             if t not in rec["targets"]:
                 continue
             guids = {}
@@ -955,6 +1163,14 @@ class MaterialStudio:
                     guid, normal=normal, srgb=srgb, alpha=srgb and alpha,
                     max_size=_unity_size(max(rec["width"], rec["height"]))),
                     encoding="utf-8")
+            if t in ("poiyomi", "liltoon"):
+                mat = folder / sub / f"{name}_{t}.mat"
+                mat.write_text(toon_material(f"{name}_{t}", t, guids, hextile=anti == "hex", alpha=alpha), encoding="utf-8")
+                (folder / sub / f"{name}_{t}.mat.meta").write_text(
+                    f"fileFormatVersion: 2\nguid: {new_guid(rec['id'] + '|' + t + '|mat')}\nNativeFormatImporter:\n"
+                    "  externalObjects: {}\n  mainObjectFileID: 2100000\n  userData: \n  assetBundleName: \n"
+                    "  assetBundleVariant: \n", encoding="utf-8")
+                files[f"{t}/material"] = str(mat)
             if t in ("unity", "urp"):
                 mat = folder / sub / f"{name}.mat"
                 mat.write_text(unity_material(name, t, guids, parallax=0.02 if "height" in guids and not rec.get("atlas") else 0,
@@ -964,10 +1180,35 @@ class MaterialStudio:
                     "  externalObjects: {}\n  mainObjectFileID: 2100000\n  userData: \n  assetBundleName: \n"
                     "  assetBundleVariant: \n", encoding="utf-8")
                 files[f"{t}/material"] = str(mat)
+                if t == "unity" and anti != "off":
+                    sh_dir = folder / sub / "Shaders"
+                    sh_dir.mkdir(exist_ok=True)
+                    (sh_dir / SHADER_FILE).write_text(UNITY_SHADER, encoding="utf-8")
+                    (sh_dir / (SHADER_FILE + ".meta")).write_text(SHADER_META, encoding="utf-8")
+                    (sh_dir.with_name("Shaders.meta")).write_text(
+                        f"fileFormatVersion: 2\nguid: {new_guid(rec['id'] + '|shaders-folder')}\nfolderAsset: yes\n"
+                        "DefaultImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n"
+                        "  assetBundleVariant: \n", encoding="utf-8")
+                    other = self._mix_partner(rec)
+                    var = None
+                    if other:
+                        var = {slot: new_guid(f"{other['id']}|unity|{slot}") for slot in
+                               ("albedo", "normal", "metallic_smoothness", "occlusion")
+                               if f"unity/{slot}" in (other.get("files") or {})}
+                    amat = folder / sub / f"{name}_antitile.mat"
+                    amat.write_text(unity_antitile_material(f"{name}_antitile", guids, mode=anti, variation=var),
+                                    encoding="utf-8")
+                    (folder / sub / f"{name}_antitile.mat.meta").write_text(
+                        f"fileFormatVersion: 2\nguid: {new_guid(rec['id'] + '|unity|antitile-mat')}\nNativeFormatImporter:\n"
+                        "  externalObjects: {}\n  mainObjectFileID: 2100000\n  userData: \n  assetBundleName: \n"
+                        "  assetBundleVariant: \n", encoding="utf-8")
+                    files["unity/antitile_material"] = str(amat)
+                    files["unity/antitile_shader"] = str(sh_dir / SHADER_FILE)
         if "blender" in rec["targets"]:
             maps = {k.split("/", 1)[1]: v for k, v in files.items() if k.startswith("maps/")}
             script = folder / "maps" / "make_blender_material.py"
-            script.write_text(blender_script(name, maps), encoding="utf-8")
+            maps.pop("grime", None)
+            script.write_text(blender_script(name, maps, anti_tiling=anti), encoding="utf-8")
             files["blender/script"] = str(script)
         note = folder / "README.md"
         note.write_text(readme(name, rec, files, rec["targets"]), encoding="utf-8")
@@ -975,7 +1216,7 @@ class MaterialStudio:
         write_json_atomic(folder / "material.json", {
             "app": f"Atelier {__version__}", "model": "Comfy Tatami (Comfy-Org/Comfy-Tatami), Apache-2.0",
             **{k: rec.get(k) for k in ("name", "source", "maps", "tile", "atlas", "work_size", "width", "height", "targets",
-                                       "options", "created")}, "files": {k: Path(v).name for k, v in files.items()}})
+                                       "options", "created", "prompt", "variant_of")}, "anti_tiling": anti, "files": {k: Path(v).name for k, v in files.items()}})
 
     # -- re-export, metal, copy to a project ---------------------------------------------------------------------
     def export(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -1040,26 +1281,47 @@ class MaterialStudio:
         dest_root = Path(os.path.expandvars(os.path.expanduser(str(body.get("folder") or "").strip().strip('"'))))
         if not str(dest_root) or not dest_root.is_dir():
             raise MaterialError("Choose a folder that exists, for example your Unity project's Assets folder.", "invalid")
-        if (dest_root / "Assets").is_dir() and target in ("unity", "urp", "hdrp"):
+        if (dest_root / "Assets").is_dir() and target in ("unity", "urp", "hdrp", "poiyomi", "liltoon"):
             dest_root = dest_root / "Assets"          # the project folder itself was chosen
         if target not in rec["targets"]:
             rec["targets"].append(target)
             self.export({"id": rec["id"]})
         folder = Path(rec["folder"])
         sub = {"unity": "unity_builtin", "urp": "unity_urp", "hdrp": "unity_hdrp", "unreal": "unreal", "gltf": "gltf",
-               "blender": "maps"}[target]
+               "poiyomi": "unity_poiyomi", "liltoon": "unity_liltoon", "blender": "maps"}[target]
         src = folder / sub
         if not src.is_dir():
             raise MaterialError("Those files weren't made. Export again.", "invalid")
-        dest = dest_root / (f"Atelier Materials/{rec['name']}" if target in ("unity", "urp", "hdrp") else rec["name"])
+        unity_kind = target in ("unity", "urp", "hdrp", "poiyomi", "liltoon")
+        label = {"urp": "URP", "hdrp": "HDRP", "poiyomi": "Poiyomi", "liltoon": "lilToon"}.get(target)
+        # each Unity flavour in its own folder: their textures share names but not import settings
+        dest = (dest_root / "Atelier Materials" / rec["name"] / label if unity_kind and label
+                else dest_root / "Atelier Materials" / rec["name"] if unity_kind else dest_root / rec["name"])
         dest.mkdir(parents=True, exist_ok=True)
         n = 0
         for f in src.iterdir():
             if f.is_file():
                 shutil.copy2(f, dest / f.name)
                 n += 1
-        if target in ("unity", "urp", "hdrp"):     # Unity wants a .meta for every folder it finds, too
-            for d in (dest.parent, dest):
+        folders = [dest]
+        while unity_kind and folders[-1].parent != dest_root and folders[-1].parent.name != "Assets":
+            folders.append(folders[-1].parent)
+        shader = src / "Shaders" / SHADER_FILE
+        if target == "unity" and shader.exists():   # one shared copy of the anti-tiling shader per project
+            sh_dir = dest.parent / "Shaders"
+            sh_dir.mkdir(exist_ok=True)
+            shutil.copy2(shader, sh_dir / SHADER_FILE)
+            shutil.copy2(shader.with_name(SHADER_FILE + ".meta"), sh_dir / (SHADER_FILE + ".meta"))
+            folders.append(sh_dir)
+            n += 1
+            other = self._mix_partner(rec)
+            if other and not body.get("_partner"):    # the variation it mixes with has to be there too
+                try:
+                    n += self.copy_to({"id": other["id"], "target": "unity", "folder": str(dest_root), "_partner": True})["files"]
+                except MaterialError:
+                    pass
+        if target in ("unity", "urp", "hdrp", "poiyomi", "liltoon"):     # Unity wants a .meta for every folder it finds, too
+            for d in folders:
                 meta = d.with_name(d.name + ".meta")
                 if not meta.exists():
                     meta.write_text(f"fileFormatVersion: 2\nguid: {new_guid(str(d))}\nfolderAsset: yes\n"
@@ -1117,7 +1379,8 @@ class MaterialStudio:
         files = {k: {"name": Path(v).name, "token": self.token(Path(v))} for k, v in (rec.get("files") or {}).items()}
         out = {k: rec.get(k) for k in ("id", "name", "source_name", "created", "finished", "state", "message", "maps",
                                        "tile", "atlas", "work_size", "width", "height", "targets", "options", "folder",
-                                       "stats", "job", "metal_mask")}
+                                       "stats", "job", "metal_mask", "variant_of", "prompt")}
+        out["anti_tiling_mode"] = self.anti_tiling_mode(rec)
         out["previews"] = prev
         out["files"] = files
         if rec.get("folder"):

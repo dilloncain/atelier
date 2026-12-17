@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.11.0 — 2026-12-17
+
+Materials that look lived in, and that don't show their repeat. Plus Poiyomi and lilToon for VRChat avatars.
+
+### New
+- **Realism** panel on the Materials page:
+  - **Wear and grime**, baked into the maps and still seamless: dirt in the crevices (from the height and AO), worn and chipped edges, big stains, and moss in patches. Dirt colour, patch size and a new random pattern with one click. A `grime` mask is exported too.
+  - **Hide the repeat** in Unity and Blender. *Hex tiling* (Mikkelsen 2022: random turned and shifted hexagons, blended) for ground, rock, grass and plaster; *macro variation* (soft light and dark areas and a large blurred copy) for bricks, tiles, planks and cobbles, whose joints hex tiling would cut. *Auto* picks by the name. Unity gets `<name>_antitile.mat` with the new **Atelier/Anti-Tiling Standard** shader (Built-in pipeline), which can also darken walls near the ground (world height). The Blender script builds the same hex tiling and macro variation in nodes.
+  - **Variations**: Z-Image Turbo repaints the texture 1–4 times (still seamless) and Tatami makes each one a material. The first one is mixed into the anti-tiling material in big patches; pick another under *Mix in Unity with*.
+- **Poiyomi Toon** and **lilToon** exports for VRChat avatars: a ready `.mat` for each with the maps in their slots. Poiyomi: normal, Reflections & Specular with the packed map (R metallic, G smoothness, B reflection mask, A specular mask), AO in Light Data's AO Maps, and Poiyomi's own Hextile stochastic sampling on tiling materials. lilToon: normal, reflection with smoothness and metallic maps, AO in the shadow's AO map. Checked against Poiyomi 10 and lilToon 1.x.
+- The 3D preview shows the anti-tiling (Plain, Macro, Hex) and repeats up to 12 times.
+
+### Fixed
+- *Copy into Unity project* puts each Unity flavour (URP, HDRP, Poiyomi, lilToon) in its own subfolder, so same-named textures no longer overwrite each other's import settings.
+
 ## 1.10.0 — 2026-12-16
 
 The **Materials** page: PBR materials for Unity, Blender, Unreal and glTF, with Comfy Tatami.

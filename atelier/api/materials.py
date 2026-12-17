@@ -44,6 +44,10 @@ def register(r: Router, app: "App") -> None:
     def heal(req: Request):
         return _call(lambda: m().start_heal(req.json_object()))
 
+    @r.post("/api/materials/variations")
+    def variations(req: Request):
+        return _call(lambda: m().start_variations(req.json_object()))
+
     @r.post("/api/materials/make")
     def make(req: Request):
         return _call(lambda: m().start_material(req.json_object()))
