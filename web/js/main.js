@@ -120,7 +120,7 @@ function showUpdate(u) {
   if (u && u.restarting) {
     document.body.append(h("div", { class: "restart-veil" }, h("div", {}, h("h2", {}, u.message || "Restarting…"), h("p", {}, "This page reloads by itself in a moment."))));
     const wait = () => setTimeout(async () => {
-      try { const r = await fetch("/api/health"); if (r.ok) { const j = await r.json(); if (j.version === u.latest?.version) return location.reload(); } } catch { /* still restarting */ }
+      try { const r = await fetch("/api/health"); if (r.ok) { const j = await r.json(); if (j.version === (u.target || u.latest?.version)) return location.reload(); } } catch { /* still restarting */ }
       wait();
     }, 1500);
     setTimeout(wait, 2500);

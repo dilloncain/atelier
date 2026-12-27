@@ -26,18 +26,24 @@ def register(r: Router, app: "App") -> None:
 
     @r.post("/api/update/install")
     def install(_req: Request):
+        return _run(app.updater.install, "Update failed", "Installing the update…")
+
+    @r.post("/api/update/restore")
+    def restore(_req: Request):
+        return _run(app.updater.restore, "Going back failed", "Restoring the previous version…")
+
+    def _run(action, failed: str, message: str) -> dict:
         if app.updater.installing:
             raise ApiError(409, "An update is already being installed")
-        result: dict = {}
 
         def run() -> None:
             try:
-                result.update(app.updater.install(restart=True))
+                action(restart=True)
             except UpdateError as exc:
                 app.bus.publish("update", {**app.updater.public(), "error": str(exc)})
                 app.bus.publish("toast", {"message": str(exc), "level": "error"})
             except Exception as exc:  # pragma: no cover - unexpected
-                app.bus.publish("toast", {"message": f"Update failed: {exc}", "level": "error"})
+                app.bus.publish("toast", {"message": f"{failed}: {exc}", "level": "error"})
 
         threading.Thread(target=run, name="update-install", daemon=True).start()
-        return {"ok": True, "message": "Installing the update…"}
+        return {"ok": True, "message": message}

@@ -4,7 +4,7 @@ A release is a tag ``vX.Y.Z`` with one asset ``Atelier-X.Y.Z.zip`` (made by
 ``tools/make_release.py``) and, ideally, ``SHA256SUMS.txt``. Atelier only ever
 downloads from ``https://api.github.com/repos/<update_repo>`` and the asset URLs
 GitHub returns, verifies the SHA-256 before touching anything, keeps a backup of
-every file it replaces, and never touches ``data/``, ``logs/`` or a ComfyUI
+every file it replaces (the two newest, for ``Updater.restore``), and never touches ``data/``, ``logs/`` or a ComfyUI
 installed inside the Atelier folder.
 """
 
@@ -36,6 +36,9 @@ log = logging.getLogger(__name__)
 PROTECTED = ("data/", "logs/", "ComfyUI_windows_portable/", "_deploy/")
 CHECK_EVERY = 12 * 3600
 MAX_ZIP = 200 * 1024 * 1024
+KEEP = 2    # downloaded zips, and backups, kept after an update
+ZIP_NAME = re.compile(r"Atelier-\d+(?:\.\d+)*\.zip")
+BACKUP_NAME = re.compile(r"backup-[\d.]+-(\d{8}-\d{6})")
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -76,6 +79,15 @@ def _replace_copy(src: Path, dst: Path) -> None:
     _replace(tmp, dst)
 
 
+def _remove(path: Path) -> None:
+    """Delete one file, clearing a read-only flag first."""
+    try:
+        path.unlink()
+    except PermissionError:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+        path.unlink()
+
+
 class Updater:
     def __init__(self, app: "App") -> None:
         self.app = app
@@ -90,10 +102,12 @@ class Updater:
     def public(self) -> dict[str, Any]:
         s = self.app.settings.current
         latest = self.state.get("latest") or {}
+        previous = self._restorable()
         return {"current": __version__, "mode": s.update_mode, "repo": s.update_repo,
                 "latest": latest or None, "available": bool(latest) and is_newer(latest.get("version", "")),
                 "checked_at": self.state.get("checked_at"), "error": self.state.get("error"),
-                "installing": self.installing, "last_installed": self.state.get("last_installed")}
+                "installing": self.installing, "last_installed": self.state.get("last_installed"),
+                "previous": previous[1] if previous else None}
 
     def _save(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -187,8 +201,9 @@ class Updater:
             self.state.update(last_installed={"version": latest["version"], "at": time.time(),
                                               "from": __version__, "backup": str(backup)})
             self._save()
+            self._prune()
             log.info("Installed Atelier %s (backup of replaced files in %s)", latest["version"], backup)
-            self.app.bus.publish("update", {**self.public(), "installing": False, "restarting": restart,
+            self.app.bus.publish("update", {**self.public(), "installing": False, "restarting": restart, "target": latest["version"],
                                             "message": f"Atelier {latest['version']} installed. Restarting…"})
             if restart:
                 threading.Timer(1.0, self._restart).start()
@@ -198,8 +213,6 @@ class Updater:
 
     def _apply(self, archive: Path, version: str) -> Path:
         root = self.app.paths.root
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        backup = self.dir / f"backup-{__version__}-{stamp}"
         with zipfile.ZipFile(archive) as zf:
             names = [n for n in zf.namelist() if not n.endswith("/")]
             if not any(PurePosixPath(n).name == "run_atelier.py" for n in names):
@@ -214,46 +227,161 @@ class Updater:
                 if rel.startswith(PROTECTED):
                     continue
                 plan.append((n, rel))
-            # only files that actually change; back them up, then write them
-            changes: list[tuple[str, str, bytes]] = []
+            # only files that actually change
+            changes: list[tuple[str, bytes | None]] = []
             for n, rel in plan:
                 data = zf.read(n)
                 dst = root / rel
                 if dst.is_file() and dst.stat().st_size == len(data) and dst.read_bytes() == data:
                     continue
-                changes.append((n, rel, data))
-            for _n, rel, _d in changes:
+                changes.append((rel, data))
+        return self._change_files(changes, version)
+
+    def _change_files(self, changes: list[tuple[str, bytes | None]], version: str) -> Path:
+        """Back up, then write (or, for ``None``, remove) each file; all or nothing. Returns the backup folder."""
+        root = self.app.paths.root
+        backup = self.dir / f"backup-{__version__}-{time.strftime('%Y%m%d-%H%M%S')}"
+        added = []
+        for rel, _data in changes:
+            dst = root / rel
+            if dst.is_file():
+                (backup / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dst, backup / rel)
+            else:
+                added.append(rel)
+        done: list[str] = []
+        try:
+            for rel, data in changes:
                 dst = root / rel
-                if dst.is_file():
-                    (backup / rel).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(dst, backup / rel)
-            done: list[str] = []
-            try:
-                for _n, rel, data in changes:
-                    dst = root / rel
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = dst.with_name(dst.name + ".atelier-new")
-                    tmp.write_bytes(data)
-                    try:
-                        _replace(tmp, dst)
-                    except OSError:
-                        tmp.unlink(missing_ok=True)
-                        raise
+                if data is None:
+                    _remove(dst)
                     done.append(rel)
-            except OSError as exc:
-                for rel in done:  # put back what was already replaced, so the install stays consistent
-                    try:
-                        if (backup / rel).is_file():
-                            _replace_copy(backup / rel, root / rel)
-                        else:
-                            (root / rel).unlink(missing_ok=True)
-                    except OSError:
-                        log.exception("Could not restore %s", rel)
-                raise UpdateError(f"Couldn't replace {Path(getattr(exc, 'filename', '') or '?').name}: {exc.strerror or exc}. "
-                                  "Nothing was changed; close anything using Atelier's files and try again.") from exc
-        (backup / "VERSION").parent.mkdir(parents=True, exist_ok=True)
-        (backup / "VERSION").write_text(f"{__version__} -> {version}\n", "utf-8")
+                    continue
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dst.with_name(dst.name + ".atelier-new")
+                tmp.write_bytes(data)
+                try:
+                    _replace(tmp, dst)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+                    raise
+                done.append(rel)
+        except OSError as exc:
+            for rel in done:  # put back what was already replaced, so the install stays consistent
+                try:
+                    if (backup / rel).is_file():
+                        _replace_copy(backup / rel, root / rel)
+                    else:
+                        (root / rel).unlink(missing_ok=True)
+                except OSError:
+                    log.exception("Could not restore %s", rel)
+            raise UpdateError(f"Couldn't replace {Path(getattr(exc, 'filename', '') or '?').name}: {exc.strerror or exc}. "
+                              "Nothing was changed; close anything using Atelier's files and try again.") from exc
+        # Written last: a backup without VERSION is from an update that didn't finish.
+        backup.mkdir(parents=True, exist_ok=True)
+        (backup / "VERSION").write_text(
+            "".join([f"{__version__} -> {version}\n", *(f"+ {rel}\n" for rel in added)]), "utf-8")
         return backup
+
+    # ------------------------------------------------------------------ restore
+    def _backups(self) -> list[Path]:
+        """Backup folders, newest first by the date in their name."""
+        found = [(m.group(1), p) for p in self.dir.glob("backup-*")
+                 if (m := BACKUP_NAME.fullmatch(p.name)) and p.is_dir() and not p.is_symlink()]
+        return [p for _stamp, p in sorted(found, reverse=True)]
+
+    def _restorable(self) -> tuple[Path, str, list[str]] | None:
+        """The backup that turns this exact version back into the one before it: (folder, version, files to remove).
+
+        A backup holds only the files its update replaced, so it fits no other version.
+        """
+        for backup in self._backups():
+            try:
+                lines = (backup / "VERSION").read_text("utf-8").splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            old, _, new = (lines[0] if lines else "").partition(" -> ")
+            if new.strip() == __version__ and is_newer(__version__, old):
+                return backup, old.strip(), [x[2:] for x in lines[1:] if x.startswith("+ ")]
+        return None
+
+    def restore(self, restart: bool = True) -> dict[str, Any]:
+        """Go back to the version before the last update. Settings and other data stay as they are."""
+        with self._lock:
+            if self.installing:
+                raise UpdateError("An update is already being installed.")
+            self.installing = True
+        try:
+            found = self._restorable()
+            if not found:
+                raise UpdateError("There's no backup of the version before this one.")
+            source, version, added = found
+            root = self.app.paths.root
+            try:
+                changes: list[tuple[str, bytes | None]] = [
+                    (p.relative_to(source).as_posix(), p.read_bytes()) for p in sorted(source.rglob("*"))
+                    if p.is_file() and p != source / "VERSION"]
+            except OSError as exc:
+                raise UpdateError(f"Couldn't read the backup, so nothing was changed: {exc.strerror or exc}") from exc
+            if not changes:
+                raise UpdateError("The backup of the previous version is empty, so nothing was changed.")
+            changes += [(rel, None) for rel in added if (root / rel).is_file()]
+            for rel, _data in changes:
+                p = PurePosixPath(rel)
+                if p.is_absolute() or ".." in p.parts or ":" in rel or "\\" in rel or rel.startswith(PROTECTED):
+                    raise UpdateError(f"Unsafe path in the backup: {rel}")
+            backup = self._change_files(changes, version)
+            self.state.update(last_installed={"version": version, "at": time.time(), "from": __version__,
+                                              "backup": str(backup), "restored": True})
+            self._save()
+            # Automatic updates would put the version just left straight back.
+            if self.app.settings.current.update_mode == "auto":
+                self.app.settings.update({"update_mode": "notify"})
+            log.info("Went back to Atelier %s from %s", version, __version__)
+            self.app.bus.publish("update", {**self.public(), "installing": False, "restarting": restart, "target": version,
+                                            "message": f"Atelier {version} restored. Restarting…"})
+            if restart:
+                threading.Timer(1.0, self._restart).start()
+            return {"ok": True, "version": version, "restarting": restart}
+        finally:
+            self.installing = False
+
+    # ------------------------------------------------------------------ clean up
+    def _prune(self) -> None:
+        """Remove all but the newest downloads and backups. Never raises: a locked file is left for next time."""
+        last = self.state.get("last_installed") or {}
+        if not last:
+            return
+        try:
+            zips = sorted((p for p in self.dir.glob("Atelier-*.zip") if ZIP_NAME.fullmatch(p.name) and p.is_file()),
+                          key=lambda p: parse_version(p.stem), reverse=True)
+            old = [p for p in zips[KEEP:] if parse_version(p.stem) != parse_version(str(last.get("version") or ""))]
+            backups = self._backups()
+            complete = [p for p in backups if (p / "VERSION").is_file()]
+            keep = {p.name for p in complete[:KEEP]} | {Path(str(last.get("backup") or "")).name}
+            if found := self._restorable():
+                keep.add(found[0].name)
+            # Leftovers of a failed update go too, once a later update has worked.
+            newest = backups.index(complete[0]) if complete else len(backups)
+            old += [p for p in backups[newest:] if p.name not in keep]
+        except OSError:
+            log.warning("Couldn't look for old updates to remove", exc_info=True)
+            return
+        for p in old:
+            try:
+                if p.is_dir():
+                    # VERSION first: if a later file is locked, what's left can't be taken for a whole backup
+                    if (p / "VERSION").exists():
+                        _remove(p / "VERSION")
+                    for f in p.rglob("*"):
+                        if f.is_file():
+                            _remove(f)
+                    shutil.rmtree(p)
+                else:
+                    _remove(p)
+                log.info("Removed old update %s", p.name)
+            except OSError as exc:
+                log.warning("Couldn't remove old update %s: %s", p.name, exc)
 
     def _restart(self) -> None:
         """Start a fresh Atelier that waits for this one to exit, then shut down."""
@@ -284,6 +412,8 @@ class Updater:
     def _loop(self) -> None:
         if self._stop.wait(60):   # let startup settle first
             return
+        if not self.installing:
+            self._prune()         # this version started fine; also clears what versions before 1.12 left behind
         while not self._stop.is_set():
             mode = self.app.settings.current.update_mode
             last = float(self.state.get("checked_at") or 0)

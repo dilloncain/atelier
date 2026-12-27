@@ -2,7 +2,7 @@
 import { h, icon, btn, clear, append } from "../dom.js";
 import { api } from "../api.js";
 import { store, on } from "../store.js";
-import { toast, errorToast } from "../ui.js";
+import { toast, errorToast, confirmDialog } from "../ui.js";
 import { openComfyFinder, openModelFinder } from "../locate.js";
 
 export function mount(root) { const v = new SettingsView(root); v.init(); return v; }
@@ -122,7 +122,14 @@ class SettingsView {
       u.available && u.latest.notes ? h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "What's new"),
         h("div", { class: "meta-block" }, h("div", { class: "value", style: { maxHeight: "260px" } }, u.latest.notes))) : null,
       u.last_installed ? h("p", { class: "faint", style: { margin: 0, fontSize: "12px" } },
-        `Updated from ${u.last_installed.from} to ${u.last_installed.version}. Replaced files were backed up in data\\updates.`) : null);
+        `${u.last_installed.restored ? "Went back" : "Updated"} from ${u.last_installed.from} to ${u.last_installed.version}. Replaced files were backed up in data\\updates; the two newest backups are kept.`) : null,
+      u.previous ? h("div", { class: "row" }, btn("Restore previous version", async (e) => {
+        const b = e.currentTarget;
+        const auto = u.mode === "auto" ? " Automatic updates change to “Tell me”, so it isn't updated again straight away." : "";
+        if (!await confirmDialog(`Go back to Atelier ${u.previous}?`, `Atelier replaces its own files with the backup from before the update to ${u.current}, then restarts. Your settings, pictures and models stay.${auto}`, { confirm: `Restore ${u.previous}` })) return;
+        b.disabled = true;
+        try { const r = await api.post("/api/update/restore"); toast(r.message, "info"); } catch (err) { errorToast(err); b.disabled = false; }
+      }, { cls: "small", ico: "history", title: `Go back to Atelier ${u.previous}` })) : null);
   }
 
   keysSection(secrets) {

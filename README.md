@@ -259,7 +259,9 @@ Atelier checks this repository's Releases twice a day. When a new version is out
 
 If you update by extracting a new zip instead, first use **System → Stop ComfyUI**, then **Quit Atelier**. Extract over the folder and choose *Replace*. If Windows says `logs` is in use, choose *Skip*; the zip has no logs folder. Then start Atelier again.
 
-Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is checked before anything changes. Your `data\` folder (settings, keys, history, boards), `logs\` and a ComfyUI installed inside the Atelier folder are never touched. Replaced files are backed up in `data\updates\`.
+Updates only come from this GitHub repository over HTTPS. Each zip's SHA-256 is checked before anything changes. Your `data\` folder (settings, keys, history, boards), `logs\` and a ComfyUI installed inside the Atelier folder are never touched. Replaced files are backed up in `data\updates\`; after an update that worked, Atelier keeps the two newest downloads and the two newest backups there and removes older ones.
+
+**Restore previous version** (in **Settings → Updates**, after an update) puts the backed-up files back and restarts Atelier. Your settings, pictures and models stay. If updates were automatic, the setting changes to *Tell me*, so the newer version isn't installed again straight away.
 
 ## Where things live
 

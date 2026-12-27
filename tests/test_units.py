@@ -617,6 +617,150 @@ class UpdaterRollbackTest(unittest.TestCase):
             self.assertFalse((backup / "run_atelier.py").exists())  # unchanged files aren't touched
 
 
+class UpdaterCleanupRestoreTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from types import SimpleNamespace
+
+        from atelier import updater
+        self.updater = updater
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.dir = self.root / "data" / "updates"
+        self.dir.mkdir(parents=True)
+        self.settings = SimpleNamespace(update_mode="auto", update_repo="a/b")
+        store = SimpleNamespace(current=self.settings, update=lambda c: self.settings.__dict__.update(c))
+        self.events = []
+        self.up = updater.Updater(SimpleNamespace(
+            paths=SimpleNamespace(root=self.root, data=self.root / "data"), settings=store,
+            bus=SimpleNamespace(publish=lambda _k, v: self.events.append(v))))
+
+    def zip(self, version, files):
+        import zipfile
+        arc = self.dir / f"Atelier-{version}.zip"
+        with zipfile.ZipFile(arc, "w") as zf:
+            for name, text in {"run_atelier.py": "run", **files}.items():
+                zf.writestr("Atelier/" + name, text)
+        return arc
+
+    def backup(self, old, new, stamp, complete=True):
+        d = self.dir / f"backup-{old}-{stamp}"
+        d.mkdir()
+        (d / "a.py").write_text(old)
+        if complete:
+            (d / "VERSION").write_text(f"{old} -> {new}\n")
+        return d
+
+    def names(self):
+        return sorted(p.name for p in self.dir.iterdir())
+
+    def fill(self):
+        for v in ("1.8.0", "1.9.0", "1.10.0", "1.11.0"):
+            self.zip(v, {})
+        # 1.10.0 sorts before 1.9.0 as text; the dates decide
+        self.backup("1.8.0", "1.9.0", "20260101-000000")
+        self.backup("1.9.0", "1.10.0", "20260102-000000")
+        self.backup("1.10.0", "1.11.0", "20260103-000000")
+        for other in ("notes.txt", "Atelier-mine.zip", "backup-mine.txt"):
+            (self.dir / other).write_text("x")
+        (self.dir / "backup-mine").mkdir()
+
+    OTHERS = ["Atelier-mine.zip", "backup-mine", "backup-mine.txt", "notes.txt"]
+
+    def test_prune_keeps_two_newest_and_other_files(self):
+        self.fill()
+        self.up._prune()
+        self.assertEqual(len(self.names()), 11)        # no update has worked yet: nothing goes
+        self.up.state["last_installed"] = {"version": "1.11.0", "backup": str(self.dir / "backup-1.10.0-20260103-000000")}
+        self.up._prune()
+        self.assertEqual(self.names(), sorted(self.OTHERS + [
+            "Atelier-1.10.0.zip", "Atelier-1.11.0.zip",
+            "backup-1.9.0-20260102-000000", "backup-1.10.0-20260103-000000"]))
+
+    def test_prune_never_removes_the_last_update(self):
+        self.fill()
+        self.up.state["last_installed"] = {"version": "1.8.0", "backup": str(self.dir / "backup-1.8.0-20260101-000000")}
+        self.up._prune()
+        self.assertIn("Atelier-1.8.0.zip", self.names())
+        self.assertIn("backup-1.8.0-20260101-000000", self.names())
+
+    def test_unfinished_backups_dont_push_out_whole_ones(self):
+        self.fill()
+        self.backup("1.10.0", "", "20260102-120000", complete=False)
+        self.backup("1.11.0", "", "20260104-000000", complete=False)
+        self.up.state["last_installed"] = {"version": "1.11.0"}
+        self.up._prune()
+        self.assertEqual([n for n in self.names() if n.startswith("backup-1")], [
+            "backup-1.10.0-20260103-000000", "backup-1.11.0-20260104-000000", "backup-1.9.0-20260102-000000"])
+
+    def test_locked_file_is_logged_and_the_rest_goes(self):
+        from unittest import mock
+        self.fill()
+        self.up.state["last_installed"] = {"version": "1.11.0"}
+        real = self.updater._remove
+
+        def locked(path):
+            if path.name == "Atelier-1.9.0.zip":
+                raise PermissionError(13, "in use", str(path))
+            real(path)
+        with mock.patch.object(self.updater, "_remove", locked), self.assertLogs(self.updater.log, "WARNING"):
+            self.up._prune()
+        self.assertIn("Atelier-1.9.0.zip", self.names())
+        self.assertNotIn("Atelier-1.8.0.zip", self.names())
+
+    def update(self, old, new, files):
+        from unittest import mock
+        with mock.patch.object(self.updater, "__version__", old):
+            return self.up._apply(self.zip(new, files), new)
+
+    def test_restore_puts_back_exactly_the_previous_version(self):
+        from unittest import mock
+        (self.root / "run_atelier.py").write_text("run")
+        (self.root / "a.py").write_text("a1")
+        (self.root / "data" / "settings.json").write_text("mine")
+        self.update("1.11.0", "1.12.0", {"a.py": "a2", "sub/new.py": "n"})
+        self.assertEqual((self.root / "sub" / "new.py").read_text(), "n")
+        with mock.patch.object(self.updater, "__version__", "1.12.0"):
+            self.assertEqual(self.up.public()["previous"], "1.11.0")
+            self.assertEqual(self.up.restore(restart=False)["version"], "1.11.0")
+        self.assertEqual((self.root / "a.py").read_text(), "a1")
+        self.assertFalse((self.root / "sub" / "new.py").exists())
+        self.assertFalse((self.root / "VERSION").exists())
+        self.assertEqual((self.root / "data" / "settings.json").read_text(), "mine")
+        self.assertEqual(self.settings.update_mode, "notify")
+        self.assertEqual(self.events[-1]["target"], "1.11.0")
+        self.assertTrue((Path(self.up.state["last_installed"]["backup"]) / "sub" / "new.py").is_file())
+        with mock.patch.object(self.updater, "__version__", "1.11.0"):
+            self.assertIsNone(self.up.public()["previous"])    # the newer version isn't a "previous" one
+
+    def test_backup_of_another_version_is_not_offered(self):
+        from unittest import mock
+        self.backup("1.8.0", "1.8.1", "20260101-000000")
+        with mock.patch.object(self.updater, "__version__", "1.11.0"):
+            self.assertIsNone(self.up.public()["previous"])
+            with self.assertRaises(self.updater.UpdateError):
+                self.up.restore(restart=False)
+
+    def test_failed_restore_changes_nothing(self):
+        from unittest import mock
+        for n in ("a.py", "b.py"):
+            (self.root / n).write_text("1")
+        self.update("1.11.0", "1.12.0", {"a.py": "2", "b.py": "2", "new.py": "2"})
+        real = self.updater._replace
+
+        def flaky(src, dst):
+            if dst.name == "b.py":
+                raise PermissionError(13, "in use", str(dst))
+            real(src, dst)
+        with mock.patch.object(self.updater, "__version__", "1.12.0"), \
+                mock.patch.object(self.updater, "_replace", flaky), self.assertRaises(self.updater.UpdateError):
+            self.up.restore(restart=False)
+        self.assertEqual([(self.root / n).read_text() for n in ("a.py", "b.py", "new.py")], ["2", "2", "2"])
+        self.assertEqual(self.settings.update_mode, "auto")
+        self.assertFalse(self.up.installing)
+
+
 class ReleaseZipTest(unittest.TestCase):
     def test_release_includes_every_app_file(self):
         import importlib.util

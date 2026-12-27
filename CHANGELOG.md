@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+From Sildar's feedback.
+
+### New
+- **Restore previous version** in Settings → Updates: puts back the files the last update replaced, removes the ones it added, and restarts Atelier. Your data stays. Automatic updates change to *Tell me*, so the version you left isn't installed again straight away.
+
+### Changed
+- The updater cleans up after itself: once an update has worked, only the two newest downloads and the two newest backups stay in `data\updates`. A file that is in use is left for next time.
+
 ## 1.11.0 — 2026-12-17
 
 Materials that look lived in, and that don't show their repeat. Plus Poiyomi and lilToon for VRChat avatars.
