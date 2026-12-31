@@ -8,6 +8,7 @@ Atelier is an all-in-one studio for ComfyUI on Windows. It:
 - keeps your models organised and downloads new ones from Civitai and Hugging Face,
 - generates images from a calm, focused screen, and short videos with Wan 2.2,
 - adds AI detail to UV albedo textures, inside the islands or a skin mask only, and makes detail normal maps and packed masks for Unity (for VRChat avatars and other models),
+- turns a picture into a textured 3D model with Pixal3D or TRELLIS.2,
 - reads a prompt back out of any picture,
 - keeps every image in a searchable gallery,
 - sets up the Krita AI Diffusion plugin so Krita uses the same ComfyUI and models,
@@ -188,6 +189,28 @@ PBR materials from one flat picture, or from a prompt, with **Comfy Tatami** (Co
 - **Realism**: *Wear and grime* bakes dirt in the crevices, worn edges, stains and moss into the maps (still seamless). *Hide the repeat* exports a Unity material with the Atelier/Anti-Tiling Standard shader (hex tiling for ground, rock and plaster; macro variation only for bricks, tiles and planks) and builds the same in the Blender script. *Variations* repaints the texture a few times and mixes one in by big patches.
 
 *Copy into Unity project* puts the Unity files under `Assets/Atelier Materials/<name>`. *Open in Blender* opens Blender with a preview scene. Normal maps: Unity and Blender use OpenGL (Y+), Unreal and Tatami's own output DirectX (Y−).
+
+## Image to 3D
+
+The **3D** page turns one picture into a textured 3D model (`.glb`), using ComfyUI's built-in nodes. It needs ComfyUI 0.34 or newer; the page tells you if yours is too old.
+
+- **Pixal3D** (default, about 10 GB) follows the picture pixel by pixel, so the front matches best. It also keeps the picture's camera angle, so a picture taken from above gives a model that leans: turn it upright in Blender. **TRELLIS.2** (about 9 GB) uses the picture more loosely and stands its models up. They share most files, so adding the second one is about 5 to 6 GB. **Download** fetches only what the chosen model needs, from Comfy-Org's repacks.
+- Drop or paste a picture, or use **Image to 3D** on any picture in the Gallery or in Create. One whole object in even light, seen slightly from the side, works best. The background is removed for you, or choose *Already transparent*.
+- **Quality** sets the triangle count, the shape detail and the texture size together, or set each yourself (1,000 to 1,000,000 triangles, 1024 to 4096 px textures).
+- The viewer shows the textures, the plain shape or the triangles. **Open in Blender** opens the model in a new Blender window.
+- Models are saved in `<ComfyUI>\output\atelier\3d\<date>\` and appear in the Gallery with a *3D* badge.
+- **What it doesn't do:** there is no skeleton and there are no blend shapes, and sides the picture doesn't show are guessed. It suits props and scenery; it doesn't make a ready VRChat avatar. Unity doesn't import `.glb` by itself: add a glTF importer such as Unity's glTFast package, or export an FBX from Blender.
+
+Measured on an RTX 5090 (32 GB) with one picture, ComfyUI 0.49.2. ComfyUI uses more memory when it has it, so these peaks aren't the minimum. Smaller cards, 8 GB ones included, are untested; start with *Light*.
+
+| Quality | Pixal3D | TRELLIS.2 |
+|---|---|---|
+| Light (20,000 triangles, 1024 px) | 26 s, 12.2 GB | – |
+| Balanced (100,000 triangles, 2048 px) | 35 s, 12.2 GB | 65 s, 13.6 GB |
+| High (300,000 triangles, 4096 px) | 76 s, 12.3 GB | – |
+| Maximum (700,000 triangles, 4096 px) | 80 s, 12.4 GB | 223 s, 17.6 GB |
+
+Built with DINOv3.
 
 ## Image to prompt
 

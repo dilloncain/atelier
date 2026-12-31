@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Image to 3D** (the *3D* page): turns one picture into a textured `.glb` model with Pixal3D or TRELLIS.2, on your own GPU. One-click downloads, quality presets from 20,000 to 700,000 triangles, a 3D viewer, **Open in Blender**, and **Image to 3D** on pictures in the Gallery and in Create. Needs ComfyUI 0.34 or newer. Models have no skeleton, and sides the picture doesn't show are guessed.
+- The Gallery shows `.glb` models from ComfyUI's output folder, with a filter for images or 3D models.
+
 ## 1.12.1 — 2026-12-31
 
 From Sildar's feedback: batches that got stuck, previews that didn't refresh, and an audit of the whole app.
