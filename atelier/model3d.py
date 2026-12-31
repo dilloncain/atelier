@@ -46,19 +46,26 @@ MIN_COMFY = (0, 34)                # the first ComfyUI with the Pixal3D and TREL
 
 FILES: dict[str, VFile] = {
     "pixal3d": VFile("diffusion_models", "pixal3d_int8_convrot.safetensors",
-                     f"{HF}/Pixal3D/resolve/main/diffusion_models/pixal3d_int8_convrot.safetensors", 5_584_555_824),
+                     f"{HF}/Pixal3D/resolve/main/diffusion_models/pixal3d_int8_convrot.safetensors", 5_584_555_824,
+                     "4621eac3b715484f79303c7152af641fe0b2b14f4d0e3d394fd6922d00f955ec"),
     "trellis2": VFile("diffusion_models", "trellis_2_int8_convrot.safetensors",
-                      f"{HF}/TRELLIS.2/resolve/main/diffusion_models/trellis_2_int8_convrot.safetensors", 5_253_048_192),
+                      f"{HF}/TRELLIS.2/resolve/main/diffusion_models/trellis_2_int8_convrot.safetensors", 5_253_048_192,
+                      "d01952ad137213f6a868f86b6b877026276f84af5eec23069217475a0bad3a31"),
     "dino": VFile("clip_vision", "dino_v3_L_naf_fp32.safetensors",
-                  f"{HF}/Pixal3D/resolve/main/clip_vision/dino_v3_L_naf_fp32.safetensors", 1_215_214_176),
+                  f"{HF}/Pixal3D/resolve/main/clip_vision/dino_v3_L_naf_fp32.safetensors", 1_215_214_176,
+                  "4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f"),
     "shape_vae": VFile("vae", "trellis_2_shape_vae_bf16.safetensors",
-                       f"{HF}/Pixal3D/resolve/main/vae/trellis_2_shape_vae_bf16.safetensors", 1_095_844_024),
+                       f"{HF}/Pixal3D/resolve/main/vae/trellis_2_shape_vae_bf16.safetensors", 1_095_844_024,
+                       "de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4"),
     "texture_vae": VFile("vae", "trellis_2_texture_vae_bf16.safetensors",
-                         f"{HF}/Pixal3D/resolve/main/vae/trellis_2_texture_vae_bf16.safetensors", 948_461_364),
+                         f"{HF}/Pixal3D/resolve/main/vae/trellis_2_texture_vae_bf16.safetensors", 948_461_364,
+                         "714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e"),
     "moge": VFile("geometry_estimation", "moge_2_vitl_normal_fp16.safetensors",
-                  f"{HF}/MoGe/resolve/main/geometry_estimation/moge_2_vitl_normal_fp16.safetensors", 661_859_924),
+                  f"{HF}/MoGe/resolve/main/geometry_estimation/moge_2_vitl_normal_fp16.safetensors", 661_859_924,
+                  "cb1a692d03235671e959e81360d7b4d9f44aefadb1f852d6ca6aa17799d5e31f"),
     "birefnet": VFile("background_removal", "birefnet.safetensors",
-                      f"{HF}/BiRefNet/resolve/main/background_removal/birefnet.safetensors", 444_473_596),
+                      f"{HF}/BiRefNet/resolve/main/background_removal/birefnet.safetensors", 444_473_596,
+                      "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"),
 }
 
 MODELS: dict[str, dict[str, Any]] = {
@@ -291,7 +298,9 @@ class Model3DStudio:
         for k in self._missing(model):
             f = FILES[k]
             jobs.append(self.app.downloads.enqueue_url(f.url, kind=f.kind, filename=f.name, label=f.name,
-                                                       expected_size=f.size, trusted=True, source="huggingface").public())
+                                                       expected_size=f.size, expected_sha256=f.sha256, trusted=True,
+                                                       force=True,   # a copy under another name can't be loaded
+                                                       source="huggingface").public())
         return jobs
 
     # -- generate ----------------------------------------------------------------------------------------------------

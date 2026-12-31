@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 — 2026-12-31
+
+Pictures to 3D models, from Sildar's request.
 
 ### New
-- **Image to 3D** (the *3D* page): turns one picture into a textured `.glb` model with Pixal3D or TRELLIS.2, on your own GPU. One-click downloads, quality presets from 20,000 to 700,000 triangles, a 3D viewer, **Open in Blender**, and **Image to 3D** on pictures in the Gallery and in Create. Needs ComfyUI 0.34 or newer. Models have no skeleton, and sides the picture doesn't show are guessed.
+- **Image to 3D** (the *3D* page): turns one picture into a textured `.glb` model with Pixal3D or TRELLIS.2, on your own GPU. One-click downloads, quality presets from 20,000 to 700,000 triangles, a 3D viewer, **Open in Blender**, and **Image to 3D** on pictures in the Gallery and in Create. Needs ComfyUI 0.34 or newer.
+  - Models have no skeleton, and sides the picture doesn't show are guessed. Faces are softer than in the picture, and fingers often merge.
+  - The first download is about 10 GB. It is checked against its published checksum and continues where it stopped, also after Atelier was closed.
+  - Tested on an RTX 5090 only. Cards with 8 GB are untested; start with *Light*.
 - The Gallery shows `.glb` models from ComfyUI's output folder, with a filter for images or 3D models.
 
 ## 1.12.1 — 2026-12-31

@@ -314,6 +314,7 @@ class Model3DView {
         h("li", {}, "One .glb file with colour, metal, roughness, soft-shadow and normal textures. Windows 3D Viewer, Blender and Godot open it directly."),
         h("li", {}, "Pixal3D keeps the picture's camera angle, so a picture taken from above gives a model that leans. Turn it upright in Blender, or use TRELLIS.2, which stands its models up."),
         h("li", {}, "The back and other sides the picture doesn't show are guessed."),
+        h("li", {}, "Characters: faces come out softer than in the picture, fingers often merge, and thin hair or cloth can show dark specks in ray-traced renders. If TRELLIS.2 makes one too dark or red, try Pixal3D."),
         h("li", {}, "No skeleton and no blend shapes, so it isn't a ready VRChat avatar. Props and scenery fit best; a character still needs cleaning up, rigging and weights in Blender."),
         h("li", {}, "Unity doesn't import .glb by itself. Add a glTF importer such as Unity's glTFast package, or open the model in Blender and export an FBX.")));
   }

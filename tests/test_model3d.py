@@ -156,6 +156,8 @@ class RunTest(unittest.TestCase):
         self.assertEqual(st, 200, r)
         self.assertEqual({kw["filename"] for _, kw in queued}, {FILES["pixal3d"].name, FILES["moge"].name})
         self.assertTrue(all(url.startswith("https://huggingface.co/Comfy-Org/") and kw["expected_size"] > 0 for url, kw in queued))
+        # with a checksum a half-finished file is continued after a restart; force: a renamed copy can't be loaded
+        self.assertTrue(all(len(kw["expected_sha256"]) == 64 and kw["force"] for _, kw in queued))
         self.assertEqual(self.env.post("/api/model3d/download", {"model": "x"})[0], 400)
 
     def test_2_picture_to_gallery_and_delete(self):

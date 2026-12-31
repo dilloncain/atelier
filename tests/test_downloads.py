@@ -28,6 +28,7 @@ class FileServer:
         self.seen_auth: list[tuple[str, str | None]] = []
         self.drop_after: int | None = None
         self.fail_with: int | None = None       # answer every request with this HTTP status
+        self.ranges: list[str | None] = []
         srv = self
 
         class H(BaseHTTPRequestHandler):
@@ -38,6 +39,7 @@ class FileServer:
 
             def do_GET(self):
                 srv.seen_auth.append((self.path, self.headers.get("Authorization")))
+                srv.ranges.append(self.headers.get("Range"))
                 rng = self.headers.get("Range")
                 past_end = rng and int(rng.split("=")[1].split("-")[0]) >= len(PAYLOAD)
                 if srv.fail_with or past_end:
@@ -187,6 +189,17 @@ class DownloadTests(unittest.TestCase):
         job = self.wait(self.mgr.enqueue_url(self.server.url("/a"), kind="loras", filename="a.safetensors",
                                              expected_sha256=PAYLOAD_SHA))
         self.assertEqual((job.state, job.attempts), ("done", 1), job.error)
+        self.assertEqual(Path(job.final_path).read_bytes(), PAYLOAD)
+
+    def test_forced_download_continues_a_part_from_before_a_restart(self):
+        copy = self.library.kind_dir("loras") / "renamed.safetensors"
+        self.part("a.safetensors").write_bytes(PAYLOAD[:1000])
+        copy.write_bytes(PAYLOAD)
+        self.hashes.put(copy, PAYLOAD_SHA)
+        job = self.wait(self.mgr.enqueue_url(self.server.url("/a"), kind="loras", filename="a.safetensors",
+                                             expected_sha256=PAYLOAD_SHA, force=True))
+        self.assertEqual((job.state, Path(job.final_path).name), ("done", "a.safetensors"), job.error)
+        self.assertEqual(self.server.ranges, ["bytes=1000-"])
         self.assertEqual(Path(job.final_path).read_bytes(), PAYLOAD)
 
     def test_part_that_is_too_long_starts_again(self):

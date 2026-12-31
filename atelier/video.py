@@ -63,6 +63,7 @@ class VFile:
     name: str
     url: str
     size: int
+    sha256: str = ""       # when known, a download is checked and can resume after Atelier closes
 
 
 FILES = {
