@@ -46,6 +46,8 @@ KINDS: dict[str, dict[str, Any]] = {
     "frame_interpolation": {"label": "Frame interpolation", "dirs": ["frame_interpolation"]},
     "latent_upscale_models": {"label": "Latent upscalers", "dirs": ["latent_upscale_models"]},
     "audio_encoders": {"label": "Audio encoders", "dirs": ["audio_encoders"]},
+    "geometry_estimation": {"label": "Geometry estimation", "dirs": ["geometry_estimation"]},
+    "background_removal": {"label": "Background removal", "dirs": ["background_removal"]},
 }
 MODEL_EXTS = {".safetensors", ".sft", ".ckpt", ".pt", ".pt2", ".pth", ".bin", ".pkl", ".gguf"}
 PREVIEW_EXTS = (".preview.png", ".preview.jpg", ".preview.jpeg", ".preview.webp", ".png", ".jpg", ".jpeg", ".webp")

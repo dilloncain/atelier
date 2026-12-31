@@ -11,8 +11,8 @@ from typing import Any, Callable, Optional
 from ..events import EventBus
 
 ACTIVE_STATES = {"queued", "running"}
-# ComfyUI lists saved files under these keys of a node's output (SaveVideo uses "images"; SaveAudio uses "audio")
-OUTPUT_KEYS = ("images", "videos", "gifs", "audio")
+# ComfyUI lists saved files under these keys of a node's output (SaveVideo uses "images"; SaveAudio "audio"; SaveGLB "3d")
+OUTPUT_KEYS = ("images", "videos", "gifs", "audio", "3d")
 
 
 @dataclass

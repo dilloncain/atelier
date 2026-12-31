@@ -41,6 +41,10 @@ def groups(app: "App") -> list[dict[str, Any]]:
                 [(FILES["rife"].kind, FILES["rife"].name, FILES["rife"].size)]))
     raw.append(("describe:vlm", "Image to prompt and Improve prompt (Qwen3.5)", "describe",
                 [("text_encoders", v["file"], v["size"]) for v in VLM_DOWNLOADS]))
+    from ..model3d import FILES as FILES_3D, MODELS as MODELS_3D
+    for key, m in MODELS_3D.items():
+        raw.append((f"model3d:{key}", f"Image to 3D: {m['label']}", "model3d",
+                    [(FILES_3D[k].kind, FILES_3D[k].name, FILES_3D[k].size) for k in m["needs"]]))
     from ..krita import KIND_FOLDERS, REQUIREMENTS
     raw.append(("krita:support", "Krita AI Diffusion: support models for image generation", "krita",
                 [(KIND_FOLDERS.get(r["kind"], r["kind"]), f["path"].rsplit("/", 1)[-1], int(f.get("size") or 0))

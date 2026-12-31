@@ -42,6 +42,7 @@ for _ext, _type in {
     ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css",
     ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webp": "image/webp",
     ".ico": "image/x-icon", ".json": "application/json", ".png": "image/png",
+    ".glb": "model/gltf-binary",
 }.items():
     mimetypes.add_type(_type, _ext)
 

@@ -36,6 +36,7 @@ from .tags import TagIndex
 from .studio import Studio
 from .texture import TextureStudio
 from .materials import MaterialStudio
+from .model3d import Model3DStudio
 from .thumbs import Thumbnailer
 from .updater import Updater
 from .util import read_json, write_json_atomic
@@ -84,6 +85,7 @@ class App:
         self.addons = Addons(self)
         self.texture = TextureStudio(self)
         self.materials = MaterialStudio(self)
+        self.model3d = Model3DStudio(self)
         self.krita = KritaService(self)
         self.stop_comfy_on_exit = False
         self.prompt_inbox: dict | None = None    # a prompt sent by another program while no window was open
@@ -174,6 +176,12 @@ class App:
                 log.exception("Texture job %s", job.id)
             return
         if job.state != "done" or not job.outputs:
+            return
+        if (job.summary or {}).get("model3d"):
+            try:
+                self.model3d.on_finished(job)
+            except Exception:
+                log.exception("Could not register the 3D model of %s", job.id)
             return
         if (job.summary or {}).get("video"):
             try:

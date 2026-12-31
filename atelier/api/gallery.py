@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .. import winutil
+from ..gallery import MODEL_EXTS
 from ..httpd import ApiError, Request, Response, Router
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -16,19 +17,23 @@ def register(r: Router, app: "App") -> None:
     def gallery(req: Request):
         return app.gallery.query(offset=req.q_int("offset", 0, 0), limit=req.q_int("limit", 60, 1, 200),
                                  q=req.q("q") or "", favorites=req.q_bool("favorites"),
-                                 board=req.q("board") or None, model=req.q("model") or None)
+                                 board=req.q("board") or None, model=req.q("model") or None,
+                                 kind=req.q("type") if req.q("type") in ("model", "all") else "image")
 
     @r.get("/api/gallery/details")
     def details(req: Request):
         try:
-            return app.gallery.details(req.q("id") or "")
+            data = app.gallery.details(req.q("id") or "")
         except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "Image not found") from exc
+        if data["kind"] == "model":
+            data["model3d"] = app.model3d.details(data["id"])
+        return data
 
     @r.get("/api/gallery/file")
     def file(req: Request):
         try:
-            path = app.gallery.path_for(req.q("id") or "")
+            path = app.gallery.path_for(req.q("id") or "", "all")
         except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "Image not found") from exc
         resp = Response.send_file(path, cache="private, no-cache",
@@ -37,10 +42,15 @@ def register(r: Router, app: "App") -> None:
 
     @r.get("/api/gallery/thumb")
     def thumb(req: Request):
+        item_id = req.q("id") or ""
         try:
-            path = app.gallery.path_for(req.q("id") or "")
+            path = app.gallery.path_for(item_id, "all")
         except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "Image not found") from exc
+        if path.suffix.lower() in MODEL_EXTS:
+            path = app.model3d.thumb(item_id, path)
+            if path is None:
+                raise ApiError(404, "No preview for this 3D model")
         t = app.thumbs.get(path, req.q_int("w", 384, 64, 1024))
         return Response.send_file(t or path, cache="private, no-cache")
 
@@ -60,6 +70,7 @@ def register(r: Router, app: "App") -> None:
         ids = [str(i) for i in req.json_object().get("ids") or []]
         try:
             removed = app.gallery.delete(ids)
+            app.model3d.forget(removed)
         except OSError as exc:
             raise ApiError(400, str(exc)) from exc
         app.bus.publish("gallery_removed", {"ids": removed})
@@ -68,7 +79,7 @@ def register(r: Router, app: "App") -> None:
     @r.post("/api/gallery/reveal")
     def reveal(req: Request):
         try:
-            path = app.gallery.path_for(str(req.json_object().get("id") or ""))
+            path = app.gallery.path_for(str(req.json_object().get("id") or ""), "all")
         except (FileNotFoundError, ValueError) as exc:
             raise ApiError(404, "Image not found") from exc
         winutil.open_path(path, select=True)
