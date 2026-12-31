@@ -315,7 +315,7 @@ class Model3DStudio:
         label = MODELS[req.model]["label"]
         job = Job(id=result["prompt_id"], created=time.time(), title="Image to 3D", stages=stages, summary={
             "model3d": True, "model": label, "name": name, "seed": seed, "detail": req.detail, "faces": req.faces,
-            "texture": req.texture, "request": {**body, "seed": seed}})
+            "texture_size": req.texture, "request": {**body, "seed": seed}})
         self.app.jobs.add(job)
         return {"job": job.public(), "seed": seed}
 

@@ -125,7 +125,6 @@ class RunTest(unittest.TestCase):
             p = self.env.comfy_root / "models" / FILES[k].kind / FILES[k].name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(struct.pack("<Q", 2) + b"{}")
-        self.env.app.library.refresh() if hasattr(self.env.app.library, "refresh") else None
         self.env.post("/api/models/refresh")
 
     def make(self, **body):
@@ -177,7 +176,7 @@ class RunTest(unittest.TestCase):
         self.assertFalse(list((self.env.comfy_root / "output" / "atelier" / "3d" / ".thumbs").glob("*.png")))
         thumb = self.env.app.model3d._thumb_path(item["id"])
         self.assertTrue(thumb.is_file())
-        with mock.patch("atelier.winutil.recycle", lambda paths: [Path(p).unlink() for p in paths], create=True):
+        with mock.patch("atelier.winutil.recycle", lambda paths, fallback_dir=None: [p for p in paths if not p.unlink()]):
             st, gone = self.env.post("/api/gallery/delete", {"ids": [item["id"]]})
         self.assertEqual(gone["removed"], [item["id"]])
         self.assertFalse(thumb.exists())
