@@ -77,7 +77,7 @@ void main() {
 const SIZES = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const TYPES = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const READABLE = new Set(["KHR_mesh_quantization", "KHR_materials_unlit", "KHR_texture_transform"]);
-const START = { yaw: 0.5, pitch: 0.25, dist: 3.4, pan: [0, 0], light: [0.55, 0.75, 0.6] };
+const START = { yaw: 0.5, pitch: 0.25, dist: 2.9, pan: [0, 0], light: [0.55, 0.75, 0.6] };
 
 export function parseGlb(buffer) {
   const view = new DataView(buffer);
@@ -127,9 +127,11 @@ function normalMatrix(m) {
 }
 
 export class GlbViewer {
-  constructor(canvas) {
+  /** straight: start facing the front instead of slightly from the side. */
+  constructor(canvas, { straight = false } = {}) {
     this.canvas = canvas;
-    this.state = structuredClone(START);
+    this.start = straight ? { ...START, yaw: 0, pitch: 0 } : START;
+    this.state = structuredClone(this.start);
     this.mode = "textured";
     this.parts = [];
     const gl = this.gl = canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
@@ -261,7 +263,7 @@ export class GlbViewer {
   /** textured, shape (plain grey) or wire (triangles) */
   setMode(mode) { this.mode = mode; this.draw(); }
 
-  reset() { this.state = structuredClone(START); this.draw(); }
+  reset() { this.state = structuredClone(this.start); this.draw(); }
 
   bind() {
     const c = this.canvas;
@@ -379,7 +381,7 @@ export class GlbViewer {
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /** A viewer with its buttons and messages: {el, destroy}. onload gets {faces, vertices}. */
-export function glbStage(url, { label = "3D model", onload = null } = {}) {
+export function glbStage(url, { label = "3D model", straight = false, onload = null } = {}) {
   const canvas = h("canvas", { class: "mat-canvas glb-canvas", tabindex: "0", role: "img", "aria-label": `${label}. Drag or use the arrow keys to turn it.` });
   const note = h("div", { class: "glb-note muted" }, "Loading the model…");
   const modes = h("div", { class: "seg", role: "group", "aria-label": "Show" });
@@ -387,7 +389,7 @@ export function glbStage(url, { label = "3D model", onload = null } = {}) {
     h("span", { class: "mat-hint faint" }, "Drag to turn · right-drag to move · wheel to zoom · Shift+drag for the light"));
   const fail = (message) => { append(clear(note), icon("triangle-alert"), h("span", {}, message)); note.classList.remove("hidden"); };
   let viewer = null;
-  try { viewer = new GlbViewer(canvas); } catch (e) { console.warn(e); }
+  try { viewer = new GlbViewer(canvas, { straight }); } catch (e) { console.warn(e); }
   if (!viewer?.ok) { fail("This browser can't show 3D (WebGL 2 is off)."); return { el, viewer, destroy() {} }; }
   const buttons = [["textured", "Textured"], ["shape", "Shape"], ["wire", "Triangles"]].map(([mode, text]) =>
     h("button", { type: "button", "aria-pressed": String(mode === "textured"), onclick: (e) => {

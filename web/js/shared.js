@@ -1,5 +1,6 @@
 // Things several views share: model options cache, image actions, hand-off to Create.
 import { api } from "./api.js";
+import { h, icon } from "./dom.js";
 import { store, emit } from "./store.js";
 import { toast, errorToast, confirmDialog } from "./ui.js";
 
@@ -96,6 +97,15 @@ export function reuseModel3d(request) {
   store.pendingModel3dState = request;
   if (location.hash.startsWith("#/model3d")) emit("model3d:reuse", request);
   else location.hash = "#/model3d";
+}
+
+/** A finished .glb's viewer options. Pixal3D keeps the picture's camera angle, so straight on it looks like the picture. */
+export const viewOf = (item) => ({ label: item.name, straight: /pixal3d/i.test(item.model || "") });
+
+/** A 3D model's picture, or a box with its name when there is none. */
+export function modelThumb(item, w) {
+  const box = () => h("span", { class: "tile-3d" }, icon("box"), h("small", {}, item.name));
+  return item.thumb ? h("img", { src: thumbUrl(item.id, w), alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.currentTarget.replaceWith(box()) }) : box();
 }
 
 export async function openInBlender(id) {

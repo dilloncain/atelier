@@ -15,10 +15,14 @@ if TYPE_CHECKING:  # pragma: no cover
 def register(r: Router, app: "App") -> None:
     @r.get("/api/gallery")
     def gallery(req: Request):
-        return app.gallery.query(offset=req.q_int("offset", 0, 0), limit=req.q_int("limit", 60, 1, 200),
+        page = app.gallery.query(offset=req.q_int("offset", 0, 0), limit=req.q_int("limit", 60, 1, 200),
                                  q=req.q("q") or "", favorites=req.q_bool("favorites"),
                                  board=req.q("board") or None, model=req.q("model") or None,
                                  kind=req.q("type") if req.q("type") in ("model", "all") else "image")
+        for item in page["items"]:
+            if item["kind"] == "model":
+                item["thumb"] = app.model3d.thumb(item["id"], app.gallery.root / item["id"]) is not None
+        return page
 
     @r.get("/api/gallery/details")
     def details(req: Request):

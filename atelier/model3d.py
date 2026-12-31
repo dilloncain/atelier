@@ -65,7 +65,7 @@ MODELS: dict[str, dict[str, Any]] = {
     "pixal3d": {"label": "Pixal3D", "needs": ("pixal3d", "dino", "shape_vae", "texture_vae", "moge", "birefnet"),
                 "blurb": "Follows the picture pixel by pixel, so the front matches it best."},
     "trellis2": {"label": "TRELLIS.2", "needs": ("trellis2", "dino", "shape_vae", "texture_vae", "birefnet"),
-                 "blurb": "Uses the picture as a looser guide. Worth a try when Pixal3D gets the shape wrong."},
+                 "blurb": "Uses the picture as a looser guide and stands the model upright. Worth a try when Pixal3D gets the shape wrong."},
 }
 
 NODES = ("Pixal3DConditioning", "Trellis2Conditioning", "EmptyTrellis2LatentStructure", "Trellis2ShapeStage",

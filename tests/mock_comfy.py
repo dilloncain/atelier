@@ -36,6 +36,48 @@ def make_png(path: Path, width: int = 64, height: int = 64, text: dict[str, str]
     path.write_bytes(b"".join(parts))
 
 
+def make_glb(path: Path, prompt: dict, faces: int = 2) -> None:
+    """A tiny but valid .glb as SaveGLB writes it: a textured quad, with the graph in asset.extras."""
+    png = path.with_suffix(".tmp.png")
+    make_png(png, 8, 8)
+    picture = png.read_bytes()
+    png.unlink()
+    pos = struct.pack("<12f", -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0)
+    nor, uv = struct.pack("<12f", *(0, 0, 1) * 4), struct.pack("<8f", 0, 1, 1, 1, 1, 0, 0, 0)
+    idx = struct.pack(f"<{faces * 3}I", *((0, 1, 2, 0, 2, 3) * faces)[:faces * 3])
+    blob, views = b"", []
+    for part in (pos, nor, uv, idx, picture):
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(part)})
+        blob += part + b"\0" * (-len(part) % 4)
+    doc = {"asset": {"version": "2.0", "generator": "ComfyUI", "extras": {"prompt": json.dumps(prompt)}},
+           "buffers": [{"byteLength": len(blob)}], "bufferViews": views,
+           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-1, -1, 0], "max": [1, 1, 0]},
+                         {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+                         {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+                         {"bufferView": 3, "componentType": 5125, "count": faces * 3, "type": "SCALAR"}],
+           "images": [{"bufferView": 4, "mimeType": "image/png"}], "textures": [{"source": 0}],
+           "materials": [{"doubleSided": True, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0}}],
+           "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0, "mode": 4}]}],
+           "nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0}
+    head = json.dumps(doc).encode()
+    head += b" " * (-len(head) % 4)
+    path.write_bytes(struct.pack("<III", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<II", len(head), 0x4E4F534A)
+                     + head + struct.pack("<II", len(blob), 0x004E4942) + blob)
+
+
+# the nodes of ComfyUI 0.34 and later that Image to 3D uses, with the required inputs newer versions added
+NODES_3D: dict[str, dict] = {n: {} for n in (
+    "Pixal3DConditioning", "Trellis2Conditioning", "EmptyTrellis2LatentStructure", "Trellis2ShapeStage",
+    "Trellis2UpsampleStage", "Trellis2TextureStage", "VaeDecodeStructureTrellis2", "VaeDecodeShapeTrellis",
+    "VaeDecodeTextureTrellis", "LoadMoGeModel", "MoGeGeometryToFOV", "LoadBackgroundRemovalModel", "RemoveBackground",
+    "ImageCropToMask", "CFGOverride", "DecimateMesh", "MeshSmoothNormals", "UnwrapMesh", "BakeTextureFromVoxel",
+    "BakeNormalMapFromMesh", "BakeAmbientOcclusion", "ApplyTextureToMesh", "RenderMesh", "SaveGLB")}
+NODES_3D["MoGeInference"] = {"refine_steps": ["INT", {"default": 2}]}
+NODES_3D["RemeshMesh"] = {"sign_mode": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+    {"key": "udf", "inputs": {"required": {"qef": ["BOOLEAN", {"default": True}]}}},
+    {"key": "solid", "inputs": {"required": {"fill": ["FLOAT", {"default": 0.25}]}}}]}]}
+
+
 TINY_JPEG = base64.b64decode(
     "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////"
     "////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=")
@@ -59,6 +101,8 @@ class MockComfy:
         self.fail_next = False
         self.tile_transform = None   # tests: callable(input_png, output_png) for Texture tiles; default copies the tile
         self.fail_tiles: set[str] = set()   # tile file names whose job should fail
+        self.version = "0.47.0"
+        self.nodes_3d = dict(NODES_3D)      # tests: remove some for an older ComfyUI
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
@@ -105,6 +149,8 @@ class MockComfy:
             return {node: {"input": {"required": lists[node]}}}
         if node in known_extra:
             return {node: {"input": {"required": {}}}}
+        if node in self.nodes_3d:
+            return {node: {"input": {"required": self.nodes_3d[node]}}}
         return {}
 
     # -- execution ------------------------------------------------------------------
@@ -145,6 +191,15 @@ class MockComfy:
                         self._broadcast(cid, struct.pack(">II", 1, 1) + TINY_JPEG)
                 if node["class_type"] == "PreviewAny":
                     out = {"text": ["a mountain lake at sunrise, soft light, watercolor"]}
+                    outputs[nid] = out
+                    self._broadcast(cid, {"type": "executed", "data": {"node": nid, "output": out, "prompt_id": pid}})
+                if node["class_type"] == "SaveGLB":
+                    sub, _, base = node["inputs"]["filename_prefix"].rpartition("/")
+                    self.counter += 1
+                    fname = f"{base}_{self.counter:05d}_.glb"
+                    (self.output / sub).mkdir(parents=True, exist_ok=True)
+                    make_glb(self.output / sub / fname, graph)
+                    out = {"3d": [{"filename": fname, "subfolder": sub, "type": "output"}]}
                     outputs[nid] = out
                     self._broadcast(cid, {"type": "executed", "data": {"node": nid, "output": out, "prompt_id": pid}})
                 if node["class_type"] == "SaveVideo":
@@ -232,7 +287,7 @@ class MockComfy:
                 if u.path == "/ws":
                     return self._websocket(q.get("clientId", uuid.uuid4().hex))
                 if u.path == "/system_stats":
-                    return self._json({"system": {"os": "posix", "comfyui_version": "0.47.0", "python_version": "3.15.0",
+                    return self._json({"system": {"os": "posix", "comfyui_version": mock.version, "python_version": "3.15.0",
                                                   "pytorch_version": "2.15.0+cu134", "argv": ["main.py"],
                                                   "ram_total": 64 * 2**30, "ram_free": 30 * 2**30},
                                        "devices": [{"name": "cuda:0 NVIDIA GeForce RTX 5090 : cudaMallocAsync",
@@ -274,7 +329,7 @@ class MockComfy:
                              "LatentUpscale", "CLIPSetLastLayer", "RepeatImageBatch", "TextGenerateV2", "PreviewAny",
                              "ModelSamplingSD3", "Wan22ImageToVideoLatent", "WanImageToVideo", "EmptyHunyuanLatentVideo",
                              "KSamplerAdvanced", "CreateVideo", "SaveVideo", "ControlNetLoader", "ControlNetApplyAdvanced",
-                             "VAEEncodeTiled", "VAEDecodeTiled"}
+                             "VAEEncodeTiled", "VAEDecodeTiled", "CLIPVisionLoader", "RescaleCFG", "InvertMask", *mock.nodes_3d}
                     errors = {nid: {"class_type": n_["class_type"], "errors": [{"message": "Unknown node"}]}
                               for nid, n_ in graph.items() if n_["class_type"] not in known}
                     for nid, n_ in graph.items():  # validate links

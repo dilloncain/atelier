@@ -4,7 +4,7 @@ import { api, qs } from "../api.js";
 import { on } from "../store.js";
 import { toast, errorToast, menu, promptDialog, confirmDialog } from "../ui.js";
 import { thumbUrl, fileUrl, reuseSettings, useAsSource, openInKrita, setFavorite, deleteImages, reveal, copyText, describeFromGallery, videoFromGallery, materialFrom,
-         modelFromGallery, reuseModel3d, openInBlender } from "../shared.js";
+         modelFromGallery, reuseModel3d, openInBlender, modelThumb, viewOf } from "../shared.js";
 import { glbStage } from "../glbview.js";
 
 const PAGE = 80;
@@ -32,6 +32,7 @@ class GalleryView {
     const fresh = debounce(() => this.refresh(), 600);
     this.offs.push(on("job_outputs", fresh));
     this.offs.push(on("gallery_added", fresh));
+    this.offs.push(on("model3d_done", (d) => this.pictured(d.items || [])));
     this.offs.push(on("gallery_removed", (d) => this.removed(d.ids)));
     this.offs.push(on("snapshot", fresh));
     this.keys = (e) => this.lightboxKey(e);
@@ -126,6 +127,15 @@ class GalleryView {
     } catch { /* the next change tries again */ }
   }
 
+  /** A 3D model's file can be listed a moment before its preview exists: draw those tiles again. */
+  pictured(done) {
+    const ids = new Set(done.map((x) => x.id));
+    const listed = this.items.filter((x) => ids.has(x.id) && !x.thumb);
+    if (!listed.length) return;
+    listed.forEach((x) => { x.thumb = true; });
+    this.renderGrid();
+  }
+
   /** Pictures were deleted, here or in Explorer. */
   removed(ids) {
     const gone = new Set(ids);
@@ -167,8 +177,7 @@ class GalleryView {
         onclick: (e) => this.tileClick(it, tile, e),
         onkeydown: (e) => { if (e.key === "Enter") this.tileClick(it, tile, e); },
         oncontextmenu: (e) => { e.preventDefault(); this.tileMenu(it, tile); } },
-        h("img", { src: thumbUrl(it.id, 384), alt: "", loading: "lazy", decoding: "async",
-          onerror: it.kind === "model" ? (e) => e.currentTarget.replaceWith(h("span", { class: "tile-3d" }, icon("box"), h("small", {}, it.name))) : null }),
+        it.kind === "model" ? modelThumb(it, 384) : h("img", { src: thumbUrl(it.id, 384), alt: "", loading: "lazy", decoding: "async" }),
         it.kind === "model" ? h("span", { class: "badge-3d" }, "3D") : null,
         h("span", { class: "fav" }, icon("star")),
         h("span", { class: "check" }, icon("check")));
@@ -256,7 +265,7 @@ class GalleryView {
     const it = this.items[index];
     this.closeLightbox();
     const side = h("aside", { class: "lb-side" }, h("p", { class: "muted" }, "Loading…"));
-    if (it.kind === "model") this.stage3d = glbStage(fileUrl(it.id), { label: it.name });
+    if (it.kind === "model") this.stage3d = glbStage(fileUrl(it.id), viewOf(it));
     const img = this.stage3d ? this.stage3d.el : h("img", { src: fileUrl(it.id), alt: it.prompt || it.name });
     this.lb = h("div", { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": it.kind === "model" ? "3D model viewer" : "Image viewer" },
       h("div", { class: "lb-stage", onclick: (e) => { if (e.target === e.currentTarget) this.closeLightbox(); } }, img,

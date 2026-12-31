@@ -5,7 +5,7 @@ import { store, on } from "../store.js";
 import { toast, errorToast } from "../ui.js";
 import { openAtelierModels } from "../atelier-models.js";
 import { glbStage } from "../glbview.js";
-import { thumbUrl, fileUrl, deleteImages, reveal, openInBlender } from "../shared.js";
+import { fileUrl, deleteImages, reveal, openInBlender, modelThumb, viewOf } from "../shared.js";
 
 export function mount(root) { const v = new Model3DView(root); v.init(); return v; }
 
@@ -182,7 +182,7 @@ class Model3DView {
         list.map((v) => h("option", { value: v, selected: o[key] === v }, text(v)))));
     const vram = store.comfy?.vram_total;
     return h("div", { style: { display: "grid", gap: "10px" } },
-      h("div", { class: "field" }, h("span", {}, "Quality"),
+      h("div", { style: { display: "grid", gap: "6px" } }, h("span", { class: "muted", style: { fontSize: "var(--step--1)" } }, "Quality"),
         h("div", { class: "seg", role: "group", "aria-label": "Quality" }, Object.entries(st.presets).map(([k, p]) =>
           h("button", { type: "button", "aria-label": p.label, "aria-pressed": String(chosen === k), title: `Up to ${count(p.faces)} triangles, ${p.texture} px textures`,
             onclick: () => { Object.assign(o, { detail: p.detail, faces: p.faces, texture: p.texture }); this.save(); this.renderLeft(); } }, p.label)))),
@@ -283,7 +283,7 @@ class Model3DView {
       return;
     }
     const facts = h("div", { class: "faint num", style: { fontSize: "12px" } }, fmtBytes(it.size)), extra = h("span", {});
-    this.stage = glbStage(fileUrl(it.id), { label: it.name });
+    this.stage = glbStage(fileUrl(it.id), viewOf(it));
     append(this.main, h("div", { class: "panel", style: { overflow: "hidden" } }, this.stage.el,
       h("div", { class: "m3d-bar" },
         h("div", { style: { minWidth: 0, flex: 1 } }, h("div", { style: { fontSize: "13.5px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: it.id }, it.name), facts),
@@ -305,14 +305,14 @@ class Model3DView {
     if (this.items.length < 2) return;
     append(this.strip, this.items.map((it) => h("button", { type: "button", class: `tile ${it.id === this.current ? "on" : ""}`, title: it.name, "aria-label": it.name,
       onclick: () => { this.current = it.id; this.renderMain(); this.renderStrip(); } },
-      h("img", { src: thumbUrl(it.id, 256), alt: "", loading: "lazy",
-        onerror: (e) => e.currentTarget.replaceWith(h("span", { class: "tile-3d" }, icon("box"), h("small", {}, it.name))) }))));
+      modelThumb(it, 256))));
   }
 
   notes() {
     return h("details", { class: "panel panel-pad", open: true }, h("summary", { class: "muted", style: { cursor: "pointer" } }, "What you get, and what you don't"),
       h("ul", { class: "m3d-notes", style: { marginTop: "10px" } },
         h("li", {}, "One .glb file with colour, metal, roughness, soft-shadow and normal textures. Windows 3D Viewer, Blender and Godot open it directly."),
+        h("li", {}, "Pixal3D keeps the picture's camera angle, so a picture taken from above gives a model that leans. Turn it upright in Blender, or use TRELLIS.2, which stands its models up."),
         h("li", {}, "The back and other sides the picture doesn't show are guessed."),
         h("li", {}, "No skeleton and no blend shapes, so it isn't a ready VRChat avatar. Props and scenery fit best; a character still needs cleaning up, rigging and weights in Blender."),
         h("li", {}, "Unity doesn't import .glb by itself. Add a glTF importer such as Unity's glTFast package, or open the model in Blender and export an FBX.")));
