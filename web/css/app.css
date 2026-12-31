@@ -927,3 +927,22 @@ label.field.inline input[type=range] { width: 120px; }
 .mat-handoff { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: var(--r-m); background: rgba(210, 166, 74, .07); border: 1px solid rgba(210, 166, 74, .25); font-size: var(--step--1); color: var(--muted); }
 .mat-handoff > svg { width: 16px; height: 16px; color: var(--gilt); flex: none; }
 .mat-handoff .btn { margin-left: auto; flex: none; }
+
+/* ---------- Image to 3D ---------- */
+.glb-stage { width: 100%; }
+.glb-canvas:focus-visible { outline: 2px solid var(--gilt); outline-offset: -2px; }
+.glb-note { position: absolute; inset: 0; display: flex; gap: 8px; align-items: center; justify-content: center; padding: 60px 24px; text-align: center; pointer-events: none; }
+.glb-note svg { flex: none; color: var(--amber); }
+.glb-reset { background: rgba(20, 20, 22, .82); }
+.lb-stage .glb-stage { align-self: stretch; }
+.lb-stage .glb-canvas { height: 100%; min-height: 320px; }
+.lb-stage .mat-hint { max-width: 60%; }
+.badge-3d { position: absolute; left: 6px; bottom: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(12, 12, 14, .78); color: var(--gilt-hi); }
+.tile-3d { width: 100%; height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 10px; color: var(--faint); overflow: hidden; }
+.tile-3d svg { width: 34px; height: 34px; }
+.tile-3d small { max-width: 100%; overflow-wrap: anywhere; text-align: center; }
+.m3d-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.m3d-strip .tile { aspect-ratio: 1; padding: 0; cursor: pointer; }
+.m3d-strip .tile.on { outline: 2px solid var(--gilt); outline-offset: -2px; }
+.m3d-notes { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.m3d-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; }

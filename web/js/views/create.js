@@ -6,7 +6,7 @@ import { toast, errorToast, picker, menu, popover, closePopover, dialog, promptD
 import { PromptEditor, entries, invalidatePromptCaches } from "../prompt.js";
 import { ProfileBar } from "../profiles.js";
 import { modelOptions, thumbUrl, fileUrl, modelPreviewUrl, reuseSettings, useAsSource, openInKrita, setFavorite,
-         reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, embeddingToken, improvePrompt } from "../shared.js";
+         reveal, copyText, invalidateOptions, describeFromGallery, videoFromGallery, modelFromGallery, embeddingToken, improvePrompt } from "../shared.js";
 
 const DEFAULTS = {
   mode: "txt2img", model: "", model_kind: "checkpoint", arch: "", clip: "", clip_type: "lumina2", vae: "", shift: 3,
@@ -1339,6 +1339,7 @@ class CreateView {
       btn("Krita", () => openInKrita(id), { cls: "small ghost", ico: "brush" }),
       btn("Image to prompt", () => describeFromGallery(id, d), { cls: "small ghost", ico: "scan-search" }),
       btn("Image to video", () => videoFromGallery(id, d), { cls: "small ghost", ico: "clapperboard" }),
+      btn("Image to 3D", () => modelFromGallery(id, d), { cls: "small ghost", ico: "box" }),
       iconBtn("download", "Download", () => { const a = h("a", { href: fileUrl(id) + "&download=1", download: d.name }); append(document.body, a); a.click(); a.remove(); }),
       iconBtn("folder-open", "Show in folder", () => reveal(id)),
       iconBtn("lock", "Lock this seed", () => { const seed = d.info?.seed; if (seed !== undefined) { this.set("seed", seed); this.renderControls(); toast(`Seed ${seed} locked`, "success"); } }));
@@ -1407,7 +1408,7 @@ class CreateView {
 /** Create shows its own pictures; Video, Studio, Texture and Materials jobs have their own pages. */
 function isImageJob(j) {
   const s = j.summary || {};
-  return !(s.video || s.studio || s.texture || s.material || s.describe);
+  return !(s.video || s.studio || s.texture || s.material || s.describe || s.model3d);
 }
 
 function archOk(loraArch, modelArch) {

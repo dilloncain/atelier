@@ -58,8 +58,8 @@ export async function setFavorite(ids, value) {
   await api.post("/api/gallery/favorite", { ids, value });
 }
 
-export async function deleteImages(ids) {
-  const ok = await confirmDialog(ids.length > 1 ? `Delete ${ids.length} images?` : "Delete this image?",
+export async function deleteImages(ids, what = "image") {
+  const ok = await confirmDialog(ids.length > 1 ? `Delete ${ids.length} ${what}s?` : `Delete this ${what}?`,
     "They go to the Recycle Bin, so you can still restore them from there.", { confirm: "Delete", danger: true });
   if (!ok) return null;
   try { const r = await api.post("/api/gallery/delete", { ids }); toast(`Moved ${r.removed.length} to the Recycle Bin`, "success"); return r.removed; }
@@ -81,6 +81,26 @@ export function videoFromGallery(id, size = {}) {
   store.pendingVideo = img;
   if (location.hash.startsWith("#/i2v")) emit("video:load", img);
   else location.hash = "#/i2v";
+}
+
+/** Open a gallery image on the Image to 3D page. */
+export function modelFromGallery(id, size = {}) {
+  const img = { ref: `${id} [output]`, preview: fileUrl(id), width: size.width || null, height: size.height || null, name: id.split("/").pop() };
+  store.pendingModel3d = img;
+  if (location.hash.startsWith("#/model3d")) emit("model3d:load", img);
+  else location.hash = "#/model3d";
+}
+
+/** Settings saved with a 3D model, back on the Image to 3D page. */
+export function reuseModel3d(request) {
+  store.pendingModel3dState = request;
+  if (location.hash.startsWith("#/model3d")) emit("model3d:reuse", request);
+  else location.hash = "#/model3d";
+}
+
+export async function openInBlender(id) {
+  try { await api.post("/api/model3d/blender", { id }); toast("Opening in Blender…", "success"); }
+  catch (e) { errorToast(e); }
 }
 
 /** Open a picture on the Materials page: {gallery: output-relative path} or {path}. */

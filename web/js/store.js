@@ -51,7 +51,7 @@ export function connect() {
   };
   const kinds = ["hello", "comfy", "supervisor", "queue", "stats", "job", "job_outputs", "preview", "download",
                  "download_removed", "downloads_cleared", "models_changed", "addons", "texture", "hash", "hash_done", "toast", "settings",
-                 "gallery_removed", "gallery_added", "describe", "video_done", "update", "prompt_inbox", "studio", "materials"];
+                 "gallery_removed", "gallery_added", "describe", "video_done", "model3d_done", "update", "prompt_inbox", "studio", "materials"];
   for (const k of kinds) {
     source.addEventListener(k, (ev) => {
       let data = null;
