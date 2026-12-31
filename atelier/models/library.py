@@ -414,7 +414,8 @@ class ModelLibrary:
         if Path(new_file).suffix.lower() != entry.path.suffix.lower():
             raise ValueError("Keep the file extension the same")
         target = entry.path.with_name(new_file)
-        if target.exists():
+        same = os.path.normcase(str(target)) == os.path.normcase(str(entry.path))   # only the capitals change
+        if target.exists() and not same:
             raise FileExistsError(f"“{new_file}” already exists")
         old_sidecars = self.sidecars(entry.path)
         entry.path.rename(target)

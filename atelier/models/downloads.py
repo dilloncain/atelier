@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 from .. import winutil
 from ..events import EventBus
 from ..util import human_bytes, read_json, sanitize_filename, write_json_atomic
-from .hashing import HashIndex
+from .hashing import HashIndex, file_sha256
 from .inspect import PICKLE_EXTS, inspect_file
 from .library import KINDS, MODEL_EXTS, ModelLibrary
 from .netutil import NetError, open_url
@@ -148,6 +148,7 @@ class DownloadManager:
             for job in self._jobs.values():  # one job per target: repeat clicks reuse it
                 if job.state in ("queued", "downloading", "verifying") and job.url == url and job.kind == kind:
                     return job
+            name = self._free_name(kind, name)
             job = DownloadJob(id=uuid.uuid4().hex[:12], url=url, kind=kind, filename=name,
                               label=label or name or posixpath.basename(parsed.path), source=src,
                               expected_sha256=(expected_sha256 or "").lower() or None,
@@ -157,6 +158,16 @@ class DownloadManager:
         self._emit(job, force=True)
         self._queue.put(job.id)
         return job
+
+    def _free_name(self, kind: str, name: str) -> str:
+        """Two different files with the same name must not write to the same .part file at once."""
+        busy = {j.filename.lower() for j in self._jobs.values()
+                if j.state in ("queued", "downloading", "verifying") and j.kind == kind and j.filename}
+        candidate, n = name, 2
+        while name and candidate.lower() in busy:
+            candidate = f"{Path(name).stem}_{n}{Path(name).suffix}"
+            n += 1
+        return candidate
 
     def _check_extension(self, name: str, trusted: bool) -> None:
         ext = Path(name).suffix.lower()
@@ -179,6 +190,8 @@ class DownloadManager:
             if job.state == "queued":
                 job.state = "cancelled"
                 job.finished = time.time()
+                if discard:
+                    self._discard_part(job)
         self._emit(job, force=True)
         return job
 
@@ -189,6 +202,7 @@ class DownloadManager:
                 return job
             job.state, job.error, job.message = "queued", None, None
             job._cancel = job._discard = False
+            job.attempts = 0
             job.force = force or job.force
             job.finished = None
         self._emit(job, force=True)
@@ -247,8 +261,9 @@ class DownloadManager:
                 continue
             with self._lock:
                 job = self._jobs.get(job_id)
-            if job is None or job.state != "queued" or job._cancel:
-                continue
+                if job is None or job.state != "queued" or job._cancel:
+                    continue
+                job.state = "downloading"     # claimed: cancel + retry can leave the same job in the queue twice
             self._run_with_retries(job)
             self._save()
 
@@ -257,20 +272,18 @@ class DownloadManager:
         while True:
             job.attempts += 1
             try:
+                if job._cancel or self._stop.is_set():
+                    raise Cancelled()
                 self._download(job)
                 return
             except Cancelled:
-                job.state, job.message = "cancelled", "Cancelled"
-                job.finished = time.time()
-                if job._discard:
-                    self._discard_part(job)
-                self._emit(job, force=True)
+                self._set_cancelled(job)
                 return
             except DownloadError as exc:
                 if exc.retryable and job.attempts < 4 and not job._cancel:
                     job.message = f"{exc} — retrying in {int(delay)} s"
                     self._emit(job, force=True)
-                    time.sleep(delay)
+                    self._pause(job, delay)
                     delay *= 2
                     continue
                 job.state, job.error = "error", str(exc)
@@ -279,7 +292,7 @@ class DownloadManager:
                 if retry and job.attempts < 4 and not job._cancel:
                     job.message = f"{exc.message} — retrying in {int(delay)} s"
                     self._emit(job, force=True)
-                    time.sleep(delay)
+                    self._pause(job, delay)
                     delay *= 2
                     continue
                 job.state, job.error = "error", exc.message
@@ -287,10 +300,29 @@ class DownloadManager:
                 job.state, job.error = "error", str(exc)
             except OSError as exc:
                 job.state, job.error = "error", f"File error: {exc}"
+            except Exception as exc:  # noqa: BLE001 - one bad download must not end the worker for all the others
+                log.exception("Download %s failed", job.label)
+                job.state, job.error = "error", f"Unexpected problem: {exc}"
+            if job._cancel:
+                self._set_cancelled(job)
+                return
             job.finished = time.time()
             self._emit(job, force=True)
             self.bus.toast(f"Download failed: {job.label} — {job.error}", "error")
             return
+
+    def _pause(self, job: DownloadJob, seconds: float) -> None:
+        """Wait before a retry, but stop waiting as soon as the download is cancelled or Atelier closes."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not job._cancel and not self._stop.wait(0.2):
+            pass
+
+    def _set_cancelled(self, job: DownloadJob) -> None:
+        job.state, job.message, job.error = "cancelled", "Cancelled", None
+        job.finished = time.time()
+        if job._discard:
+            self._discard_part(job)
+        self._emit(job, force=True)
 
     def _part_path(self, job: DownloadJob) -> Path:
         return self.library.kind_dir(job.kind) / (job.filename + ".part")
@@ -313,12 +345,27 @@ class DownloadManager:
         resume_from = 0
         if job.filename:
             part = self._part_path(job)
-            if part.exists():
+            # without a checksum, only continue a .part this same download wrote: it could be another file's
+            if part.exists() and (job.expected_sha256 or job.done):
                 resume_from = part.stat().st_size
         headers = {"Range": f"bytes={resume_from}-"} if resume_from else {}
         job.state, job.error, job.message = "downloading", None, "Connecting…"
         self._emit(job, force=True)
-        resp = open_url(job.url, token=self._token_for(job.source), headers=headers, timeout=60)
+        try:
+            resp = open_url(job.url, token=self._token_for(job.source), headers=headers, timeout=60)
+        except NetError as exc:
+            if exc.status != 416 or not resume_from:
+                raise
+            # Nothing left to send: the .part is complete (Atelier closed while checking it) or not this file.
+            job.state, job.message = "verifying", "Verifying checksum…"
+            self._emit(job, force=True)
+            if job.expected_sha256 and file_sha256(part) == job.expected_sha256:
+                job.done = job.total = resume_from
+                self._store(job, dest_dir, part, job.expected_sha256)
+                return
+            part.unlink(missing_ok=True)
+            job.done = 0
+            raise DownloadError("The partial download couldn't be continued", retryable=True) from exc
         try:
             status = getattr(resp, "status", 200)
             if resume_from and status != 206:
@@ -393,6 +440,10 @@ class DownloadManager:
             part.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch — the file was corrupted in transit. Retry the download.",
                                 retryable=False)
+        self._store(job, dest_dir, part, sha)
+
+    def _store(self, job: DownloadJob, dest_dir: Path, part: Path, sha: str) -> None:
+        """Put a complete, checked .part in place."""
         if not job.force:
             dupes = self.duplicate_of(sha)
             if dupes:

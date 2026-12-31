@@ -213,7 +213,8 @@ def _pick_variant(inner: str, rng: random.Random) -> str:
         else:
             weights.append(1.0)
             options.append(opt.strip())
-    count = rng.randint(count_lo, min(count_hi, len(options))) if options else 0
+    count_lo = min(count_lo, len(options))           # {5$$a|b}: there are only two to choose from
+    count = rng.randint(count_lo, max(count_lo, min(count_hi, len(options))))
     chosen: list[str] = []
     pool = list(zip(options, weights, strict=False))
     for _ in range(count):
@@ -255,21 +256,17 @@ def resolve_random(text: str, rng: random.Random, wildcard_dir: Path | None = No
     for _ in range(500):  # hard stop against pathological input
         changed = False
         if wildcard_dir is not None and "__" in text:
-            def wc(m: re.Match[str]) -> str:
+            for m in _WILDCARD.finditer(text):
                 lines = _wildcard_lines(wildcard_dir, m.group(1))
-                if lines is None:
+                if lines is None:                    # leave it in place, but still fill in the ones after it
                     if notes is not None and f"__{m.group(1)}__" not in " ".join(notes):
                         notes.append(f"Wildcard __{m.group(1)}__ not found")
-                    return m.group(0)
-                if not lines:
-                    return ""
-                choice = rng.choice(lines)
-                if used is not None:
+                    continue
+                choice = rng.choice(lines) if lines else ""
+                if lines and used is not None:
                     used.setdefault(m.group(1), choice)
-                return choice
-            new = _WILDCARD.sub(wc, text, count=1)
-            if new != text:
-                text, changed = new, True
+                text, changed = text[:m.start()] + choice + text[m.end():], True
+                break
         span = _find_variant(text)
         if span:
             start, end = span

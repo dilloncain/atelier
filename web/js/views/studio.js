@@ -31,11 +31,12 @@ class StudioView {
     await this.loadStatus();
     this.route(rest);
   }
-  unmount() { this.offs.forEach((f) => f()); clearTimeout(this.timer); this.player?.stop(); }
+  unmount() { this.flushEdits(); this.offs.forEach((f) => f()); clearTimeout(this.timer); this.player?.stop(); }
 
   route(rest = []) {
     const [kind, id] = rest;
     this.player?.stop();
+    this.flushEdits();               // while this.ep is still the episode they belong to
     if (kind === "ep" && id) this.openEpisode(id); else { this.ep = null; this.home(); }
   }
 
@@ -48,9 +49,25 @@ class StudioView {
   reloadSoon() {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
-      if (this.ep) { try { this.ep = await api.get(`/api/studio/episodes/${this.ep.id}`); this.renderEpisode(); } catch (e) { if (e.status === 404) location.hash = "#/studio"; } }
-      else this.home();
+      const id = this.ep?.id;
+      if (!id) return this.home();
+      try {
+        await this.flushEdits();
+        const ep = await api.get(`/api/studio/episodes/${id}`);
+        if (this.ep?.id !== id) return;                       // another page was opened meanwhile
+        this.setEpisode(ep); this.renderEpisode();
+      } catch (e) { if (e.status === 404 && this.ep?.id === id) location.hash = "#/studio"; }
     }, 250);
+  }
+
+  /** Send edits that are still waiting to be saved, and wait until they (and any already on their way) arrive. */
+  flushEdits() { return Promise.all([this.saveEp.flush(), this.saveShot.flush()]); }
+
+  /** Use the server's episode, but keep anything typed since that isn't saved yet. */
+  setEpisode(ep) {
+    Object.assign(ep, this.saveEp.waiting());
+    for (const s of ep.shots_data || []) Object.assign(s, this.saveShot.waiting(s.id));
+    this.ep = ep;
   }
 
   onJob(j) {
@@ -183,7 +200,12 @@ class StudioView {
   }
 
   saveEp = debounceKey(async (patch) => {
-    try { this.ep = { ...this.ep, ...(await api.post(`/api/studio/episodes/${this.ep.id}`, patch)) }; } catch (e) { errorToast(e); }
+    const id = this.ep?.id;
+    if (!id) return;
+    try {
+      const res = await api.post(`/api/studio/episodes/${id}`, patch);
+      if (this.ep?.id === id) this.setEpisode({ ...this.ep, ...res });
+    } catch (e) { errorToast(e); }
   }, 400);
 
   saveShot = debounceKey(async (sid, patch) => {
@@ -195,7 +217,9 @@ class StudioView {
   renderEpisode() {
     const ep = this.ep; if (!ep) return;
     const keep = window.scrollY;
-    const focus = document.activeElement?.getAttribute?.("aria-label");
+    const active = document.activeElement;
+    const focus = active?.getAttribute?.("aria-label");
+    const caret = /^(TEXTAREA|INPUT)$/.test(active?.tagName || "") ? [active.selectionStart, active.selectionEnd] : null;
     clear(this.page);
     const title = h("input", { type: "text", class: "ep-title", value: ep.title, "aria-label": "Episode title", oninput: (e) => { ep.title = e.target.value; this.saveEp({ title: e.target.value }); } });
     append(this.page,
@@ -211,7 +235,11 @@ class StudioView {
       ep.error ? h("p", { class: "callout warn" }, ep.error) : null,
       h("div", { class: "studio-grid" }, this.board(), this.editor()),
       this.timeline());
-    if (focus) this.page.querySelector(`[aria-label="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+    if (focus) {
+      const el = this.page.querySelector(`[aria-label="${CSS.escape(focus)}"]`);
+      el?.focus({ preventScroll: true });
+      if (el && caret && caret[0] != null) try { el.setSelectionRange(...caret); } catch { /* not a text box */ }
+    }
     window.scrollTo(0, keep);
   }
 
@@ -240,7 +268,7 @@ class StudioView {
 
   async addShot(copy = null) {
     const idx = this.ep.shots.indexOf(this.sel);
-    try { this.ep = await api.post(`/api/studio/episodes/${this.ep.id}/shots`, { index: idx >= 0 ? idx + 1 : null, copy }); this.sel = this.ep.shots[idx + 1] || this.ep.shots.at(-1); this.renderEpisode(); } catch (e) { errorToast(e); }
+    try { await this.flushEdits(); this.setEpisode(await api.post(`/api/studio/episodes/${this.ep.id}/shots`, { index: idx >= 0 ? idx + 1 : null, copy })); this.sel = this.ep.shots[idx + 1] || this.ep.shots.at(-1); this.renderEpisode(); } catch (e) { errorToast(e); }
   }
 
   // ----------------------------------------------------------- shot editor
@@ -351,6 +379,7 @@ class StudioView {
     const ltx = s.engine === "ltx";
     const film = async (draft, button) => {
       const body = { draft };
+      await this.flushEdits();          // film what's on screen, including the last words typed
       if (s.engine === "cloud") {
         let q; try { q = await api.get(`/api/studio/shots/${s.id}/quote`); } catch (e) { return errorToast(e); }
         const ok = await confirmDialog(`Spend about $${q.cost.toFixed(2)} on fal.ai?`, `${q.label}, ${q.seconds} s at ${q.resolution}. fal.ai bills your account; Atelier can't refund it. A failed or blocked request may still be charged by fal.`, { confirm: `Film for ≈ $${q.cost.toFixed(2)}` });
@@ -370,7 +399,7 @@ class StudioView {
   }
 
   async compose(s, button) {
-    await withBusy(button, async () => { try { await api.post(`/api/studio/shots/${s.id}/compose`, {}); toast("Composing the first frame…"); this.reloadSoon(); } catch (e) { errorToast(e); } });
+    await withBusy(button, async () => { try { await this.flushEdits(); await api.post(`/api/studio/shots/${s.id}/compose`, {}); toast("Composing the first frame…"); this.reloadSoon(); } catch (e) { errorToast(e); } });
   }
 
   takes(s) {
@@ -447,7 +476,7 @@ class StudioView {
 
   async export(upscale, button) {
     if (!this.ep.shots_data.some((s) => s.chosen)) return toast("Film and choose at least one take first", "warn");
-    await withBusy(button, async () => { try { await api.post(`/api/studio/episodes/${this.ep.id}/export`, { upscale }); toast("Exporting…"); this.reloadSoon(); } catch (e) { errorToast(e); } });
+    await withBusy(button, async () => { try { await this.flushEdits(); await api.post(`/api/studio/episodes/${this.ep.id}/export`, { upscale }); toast("Exporting…"); this.reloadSoon(); } catch (e) { errorToast(e); } });
   }
 
   async composeMusic() {
@@ -506,7 +535,7 @@ function slot({ kind, ref, label, onSet, compact = false }) {
   return el;
 }
 
-// Debounce per key (episode patch or shot id), with .now() to flush at once.
+// Debounce per key (episode patch or shot id). .now() saves one at once, .flush() saves everything waiting.
 function debounceKey(fn, ms) {
   const pending = new Map();
   const key = (args) => (args.length > 1 ? args[0] : "_");
@@ -516,9 +545,17 @@ function debounceKey(fn, ms) {
     clearTimeout(prev?.timer);
     return { k, patch };
   };
-  const run = (k, args) => { const p = pending.get(k); pending.delete(k); return fn(...(args.length > 1 ? [args[0], p.patch] : [p.patch])); };
-  const f = (...args) => { const { k, patch } = merge(args); pending.set(k, { patch, timer: setTimeout(() => run(k, args), ms) }); };
-  f.now = (...args) => { const { k, patch } = merge(args); pending.set(k, { patch }); return run(k, args); };
+  const sending = new Set();
+  const run = (k) => {
+    const p = pending.get(k); pending.delete(k); clearTimeout(p.timer);
+    const sent = Promise.resolve(fn(...(k === "_" ? [p.patch] : [k, p.patch]))).finally(() => sending.delete(sent));
+    sending.add(sent);
+    return sent;
+  };
+  const f = (...args) => { const { k, patch } = merge(args); pending.set(k, { patch, timer: setTimeout(() => run(k), ms) }); };
+  f.now = (...args) => { const { k, patch } = merge(args); pending.set(k, { patch }); return run(k); };
+  f.flush = () => { [...pending.keys()].forEach(run); return Promise.all([...sending]); };
+  f.waiting = (k = "_") => pending.get(k)?.patch || {};
   return f;
 }
 

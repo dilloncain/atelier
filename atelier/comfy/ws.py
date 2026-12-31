@@ -39,6 +39,7 @@ class WebSocketClient:
         self.timeout = timeout
         self.sock: Optional[socket.socket] = None
         self._buf = bytearray()
+        self._mid_message = False
 
     # -- connection -----------------------------------------------------------
     def connect(self) -> None:
@@ -136,12 +137,18 @@ class WebSocketClient:
 
     # -- receiving ------------------------------------------------------------
     def _recv_exact(self, n: int) -> bytes:
+        stalls = 0
         while len(self._buf) < n:
             if not self.sock:
                 raise WebSocketClosed("not connected")
             try:
                 chunk = self.sock.recv(max(65536, n - len(self._buf)))
             except socket.timeout:
+                if self._mid_message or self._buf:   # giving up here would lose our place in the stream
+                    stalls += 1
+                    if stalls < 4:
+                        continue
+                    raise WebSocketError("ComfyUI stopped in the middle of a message") from None
                 raise
             except OSError as exc:
                 raise WebSocketClosed(str(exc)) from exc
@@ -154,6 +161,7 @@ class WebSocketClient:
 
     def _read_frame(self) -> tuple[bool, int, bytes]:
         b0, b1 = self._recv_exact(2)
+        self._mid_message = True
         fin = bool(b0 & 0x80)
         opcode = b0 & 0x0F
         masked = bool(b1 & 0x80)
@@ -168,6 +176,7 @@ class WebSocketClient:
         payload = self._recv_exact(length) if length else b""
         if masked:
             payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self._mid_message = False
         return fin, opcode, payload
 
     def recv(self) -> tuple[int, bytes]:

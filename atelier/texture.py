@@ -463,6 +463,11 @@ class TextureStudio:
         with self._lock:
             run.jobs[job.id] = index
         self.app.jobs.add(job)
+        if run.state == "cancelled":          # Cancel was pressed while this tile was on its way to ComfyUI
+            try:
+                self.app.monitor.cancel([job.id])
+            except ComfyError as exc:
+                log.warning("Cancelling a texture job: %s", exc.message)
 
     def _dirs(self, run_id: str) -> tuple[Path, Path, str]:
         paths = self.app.comfy_paths()
@@ -517,6 +522,8 @@ class TextureStudio:
                         timeout=600)
             p = run.params
             with self._lock:
+                if run.state != "preparing":      # Cancel was pressed while the tiles were being cut
+                    return
                 run.state = "running"
             for i, (n, _y, _x) in enumerate(run.tiles, 1):
                 if run.state == "cancelled":
@@ -558,6 +565,8 @@ class TextureStudio:
             self.worker("crop", {"work": src["work"], "box": run.box, "out": str(in_dir / "crop.png")}, timeout=120)
             run.images["crop"] = self.token(in_dir / "crop.png")
             with self._lock:
+                if run.state != "preparing":      # Cancel was pressed while the tiles were being cut
+                    return
                 run.state = "running"
             for i, seed in enumerate(run.seeds):
                 if run.state == "cancelled":
@@ -579,15 +588,8 @@ class TextureStudio:
                 return {"ok": True}
             run.state, run.message, run.finished = "cancelled", "Cancelled.", time.time()
             ids = list(run.jobs)
-        pending = [j for j in ids if (job := self.app.jobs.get(j)) and job.state == "queued"]
-        running = [j for j in ids if (job := self.app.jobs.get(j)) and job.state == "running"]
         try:
-            if pending:
-                self.app.comfy.queue_delete(pending)
-                for jid in pending:
-                    self.app.jobs.finish(jid, "interrupted", error="Removed from the queue")
-            for jid in running:
-                self.app.comfy.interrupt(jid)
+            self.app.monitor.cancel(ids)
         except ComfyError as exc:
             log.warning("Cancelling texture jobs: %s", exc.message)
         self._cleanup_temp(keep=None if run.kind == "pass" else run.id)
@@ -611,7 +613,7 @@ class TextureStudio:
                 run.failed[index] = job.error or ("Cancelled" if job.state == "interrupted" else "Failed")
             total = len(run.tiles) if run.kind == "pass" else len(run.seeds)
             complete = len(run.results) + len(run.failed) >= total and len(run.jobs) >= total
-            if run.state == "cancelled":
+            if run.state in ("cancelled", "error"):
                 return
             if complete:
                 if run.kind == "seeds":
@@ -687,6 +689,11 @@ class TextureStudio:
             if run.state == "cancelled":
                 return
             run.state, run.message, run.finished = "error", message, time.time()
+            ids = list(run.jobs)
+        try:                                      # don't leave the tiles that were already queued running
+            self.app.monitor.cancel(ids)
+        except ComfyError as exc:
+            log.warning("Cancelling texture jobs: %s", exc.message)
         self._publish()
 
     def _cleanup_temp(self, keep: str | None) -> None:

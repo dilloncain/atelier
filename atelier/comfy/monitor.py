@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional
 
 from ..events import EventBus
 from .client import ComfyClient, ComfyError
-from .jobs import OUTPUT_KEYS, JobTracker
+from .jobs import ACTIVE_STATES, OUTPUT_KEYS, Job, JobTracker
 from .ws import OP_BINARY, OP_TEXT, WebSocketClient, WebSocketClosed, WebSocketError
 
 log = logging.getLogger(__name__)
@@ -68,6 +68,7 @@ class ComfyMonitor:
 
     def reconnect(self) -> None:
         """Drop the current socket (e.g. after host/port settings changed)."""
+        self.client_id = uuid.uuid4().hex     # see _run: an id is only reused once ComfyUI has let go of it
         ws = self._ws
         if ws:
             ws.close()
@@ -173,6 +174,11 @@ class ComfyMonitor:
         while not self._stop.wait(3.0):
             if not self.online:
                 continue
+            if self.jobs.active():
+                try:
+                    self.reconcile()
+                except Exception:
+                    log.exception("Checking ComfyUI's queue failed")
             try:
                 self.system = self.client.system_stats()
             except ComfyError:
@@ -196,8 +202,13 @@ class ComfyMonitor:
             backoff = 1.0
             try:
                 self._session()
-            except (WebSocketClosed, WebSocketError, OSError) as exc:
+            except WebSocketClosed as exc:
                 log.debug("ComfyUI websocket ended: %s", exc)
+            except Exception as exc:  # noqa: BLE001 - this thread must survive, or nothing updates until a restart
+                log.warning("ComfyUI connection problem, reconnecting: %s", exc)
+                # ComfyUI may still hold the old socket. When it lets go of it, it forgets whichever client uses
+                # that id, so coming back with the same one could leave us connected but never told anything.
+                self.client_id = uuid.uuid4().hex
             finally:
                 ws, self._ws = self._ws, None
                 if ws:
@@ -227,33 +238,76 @@ class ComfyMonitor:
                     msg = json.loads(payload.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError):
                     continue
-                self._on_message(msg)
+                try:
+                    self._on_message(msg)
+                except Exception:
+                    log.exception("Could not handle a ComfyUI message")
             elif opcode == OP_BINARY:
                 self._on_binary(payload)
 
-    def _refresh_queue(self) -> None:
+    def reconcile(self) -> None:
+        """Compare Atelier's jobs with ComfyUI's queue, so a missed event can't leave one waiting forever."""
+        self._refresh_queue()
+
+    def cancel(self, job_ids: list[str]) -> int:
+        """Stop these jobs, whether they are waiting or running. Raises ComfyError if ComfyUI can't be reached.
+
+        A waiting job can start in the moment between the click and the request. ComfyUI ignores the removal then,
+        so ask what is running afterwards and interrupt that, instead of trusting the state we had.
+        """
+        ids = [i for i in job_ids if (j := self.jobs.get(i)) and j.state in ACTIVE_STATES]
+        if not ids:
+            return 0
+        for i in ids:
+            self.jobs.mark_stopping(i)
+        self.client.queue_delete(ids)
+        self._refresh_queue(strict=True)
+        return len(ids)
+
+    def _refresh_queue(self, strict: bool = False) -> None:
+        before = self.jobs.active()           # listed first: a job added after the reply is not a missing one
         try:
             q = self.client.queue()
         except ComfyError:
+            if strict:
+                raise
             return
         running = q.get("queue_running") or []
         pending = q.get("queue_pending") or []
-        self.queue_counts = {"running": len(running), "pending": len(pending)}
-        self.bus.publish("queue", self.queue_counts, sticky=True)
+        counts = {"running": len(running), "pending": len(pending)}
+        if counts != self.queue_counts:
+            self.queue_counts = counts
+            self.bus.publish("queue", counts, sticky=True)
         pending_ids = [item[1] for item in sorted(pending, key=lambda it: it[0]) if len(item) > 1]
         self.jobs.set_queue_positions(pending_ids)
-        live = {item[1] for item in running + pending if len(item) > 1}
-        for job in self.jobs.active():
+        running_ids = {item[1] for item in running if len(item) > 1}
+        live = running_ids | set(pending_ids)
+        if not running:
+            self.jobs.running_id = None
+        for job in before:
+            if job.id in running_ids and job.state == "queued":
+                self.jobs.on_execution_start(job.id)      # its start message was missed
             if job.id not in live:
-                self._resolve_finished(job.id)
+                self._resolve_finished(job)
+            elif job.stopping and job.id in running_ids:
+                try:                          # repeated until it stops: one sent as a job starts can be missed
+                    self.client.interrupt(job.id)
+                except ComfyError:
+                    if strict:
+                        raise
 
-    def _resolve_finished(self, prompt_id: str) -> None:
+    def _resolve_finished(self, job: Job) -> None:
         """A job vanished from the queue without a completion event — ask /history."""
+        prompt_id = job.id
         try:
             entry = self.client.history(prompt_id)
         except ComfyError:
             return
-        if not entry:
+        if not entry:                         # never ran: removed by us, or cleared in ComfyUI or Krita
+            if job.stopping:
+                self.jobs.finish(prompt_id, "interrupted", error="Removed from the queue")
+            else:
+                self.jobs.finish(prompt_id, "lost", error="ComfyUI no longer has this job in its queue")
             return
         status = entry.get("status") or {}
         outputs = []
@@ -262,10 +316,15 @@ class ComfyMonitor:
                 if img.get("type", "output") == "output":
                     outputs.append({"filename": img.get("filename"), "subfolder": img.get("subfolder", ""),
                                     "type": "output"})
-        if status.get("status_str") == "error":
+        if any(isinstance(m, (list, tuple)) and m and m[0] == "execution_interrupted" for m in status.get("messages") or []):
+            self.jobs.finish(prompt_id, "interrupted", error="Stopped")
+        elif status.get("status_str") == "error":
             self.jobs.finish(prompt_id, "error", error=_error_from_messages(status.get("messages")))
         elif status.get("completed") or status.get("status_str") == "success":
             self.jobs.finish(prompt_id, "done", outputs=outputs)
+        else:                                 # finished, but this ComfyUI doesn't say how
+            self.jobs.finish(prompt_id, "done" if outputs else "lost", outputs=outputs,
+                             error=None if outputs else "ComfyUI finished this job without a result")
 
     def _on_message(self, msg: dict) -> None:
         kind = msg.get("type")

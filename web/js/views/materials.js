@@ -474,7 +474,7 @@ class MaterialsView {
     const pct = r.state === "finishing" ? 100 : Math.round((j?.progress || 0) * 100);
     append(this.progEl, h("div", { class: "row", style: { justifyContent: "space-between" } }, h("strong", {}, label), h("span", { class: "num faint" }, `${pct} %`)),
       h("div", { class: "bar" }, h("i", { style: { width: `${pct}%` } })),
-      h("div", { class: "row", style: { marginTop: "8px" } }, btn("Cancel", async () => { try { await api.post("/api/jobs/cancel", { id: r.job }); } catch (e) { errorToast(e); } }, { cls: "small ghost", ico: "ban" })));
+      h("div", { class: "row", style: { marginTop: "8px" } }, btn("Cancel", async () => { try { await api.post(`/api/jobs/${encodeURIComponent(r.job)}/cancel`); } catch (e) { errorToast(e); } }, { cls: "small ghost", ico: "ban" })));
   }
 
   adjustEl(r) {

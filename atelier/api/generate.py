@@ -163,18 +163,26 @@ def register(r: Router, app: "App") -> None:
         history_id = None
         base_seed = None
 
+        # Check every variant before queueing any, so a bad one doesn't leave half a grid running.
+        checked: list[tuple[Any, workflows.GenRequest]] = []
         for variant in variants:
-            data = workflows.apply_overrides(raw, (variant or {}).get("overrides") or {}) if variant else raw
-            data = _fill_components(app, data)
-            data = _prompt_loras(app, data, notes)
-            _check_embeddings(app, data, notes)
             try:
+                data = workflows.apply_overrides(raw, (variant or {}).get("overrides") or {}) if variant else raw
+                data = _fill_components(app, data)
+                data = _prompt_loras(app, data, notes)
+                _check_embeddings(app, data, notes)
                 gen = workflows.normalize(data)
             except workflows.ValidationError as exc:
                 raise ApiError(400, exc.message, code="invalid", detail={"field": exc.field}) from exc
             problems = workflows.check_against_comfy(gen, app.monitor.combo_options)
             if problems:
                 raise ApiError(400, problems[0], code="unavailable", detail=problems)
+            checked.append((variant, gen))
+
+        stopped = False
+        for variant, gen in checked:
+            if stopped:
+                break
             for w in app.library.lora_warnings(gen.arch, [l.name for l in gen.loras]):
                 if w not in notes:
                     notes.append(w)
@@ -223,6 +231,7 @@ def register(r: Router, app: "App") -> None:
                 except ComfyError as exc:
                     if jobs:
                         notes.append(f"Stopped after {len(jobs)} job(s): {exc.message}")
+                        stopped = True
                         break
                     raise ApiError(503 if exc.offline else 400, exc.message, code="comfy_error") from exc
                 if history_id is None:
@@ -276,29 +285,18 @@ def register(r: Router, app: "App") -> None:
         if job is None:
             raise ApiError(404, "No such job")
         try:
-            if job.state == "running":
-                app.comfy.interrupt(job.id)
-            elif job.state == "queued":
-                app.comfy.queue_delete([job.id])
-                app.jobs.finish(job.id, "interrupted", error="Removed from the queue")
+            app.monitor.cancel([job.id])
         except ComfyError as exc:
             raise ApiError(503, exc.message) from exc
         return {"ok": True}
 
     @r.post("/api/jobs/cancel-all")
     def jobs_cancel_all(_req: Request):
-        active = app.jobs.active()
-        queued = [j.id for j in active if j.state == "queued"]
         try:
-            if queued:
-                app.comfy.queue_delete(queued)
-                for jid in queued:
-                    app.jobs.finish(jid, "interrupted", error="Removed from the queue")
-            if any(j.state == "running" for j in active):
-                app.comfy.interrupt()
+            n = app.monitor.cancel([j.id for j in app.jobs.active()])
         except ComfyError as exc:
             raise ApiError(503, exc.message) from exc
-        return {"ok": True, "cancelled": len(active)}
+        return {"ok": True, "cancelled": n}
 
     @r.get("/api/preview")
     def preview(_req: Request):

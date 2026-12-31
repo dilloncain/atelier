@@ -43,6 +43,7 @@ class Job:
     eta: float | None = None
     outputs: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
+    stopping: bool = False                   # the person pressed Stop; ComfyUI is still finishing the current step
     done_nodes: set[str] = field(default_factory=set)
     _rate: float | None = None               # seconds per step (smoothed)
     _last_tick: tuple[float, int] | None = None
@@ -124,19 +125,18 @@ class JobTracker:
     def on_execution_start(self, prompt_id: str) -> None:
         with self._lock:
             job = self._jobs.get(prompt_id)
-            if job is None:
-                self.running_id = prompt_id
+            self.running_id = prompt_id
+            if job is None or job.state not in ACTIVE_STATES:   # a finished job never comes back to life
                 return
             job.state = "running"
             job.started = job.started or time.time()
             job.progress = max(job.progress, 0.01)
-            self.running_id = prompt_id
         self._emit(job)
 
     def on_cached(self, prompt_id: str, nodes: list[str]) -> None:
         with self._lock:
             job = self._jobs.get(prompt_id)
-            if job is None:
+            if job is None or job.state not in ACTIVE_STATES:
                 return
             job.done_nodes.update(str(n) for n in nodes or [])
             self._recompute(job)
@@ -145,7 +145,7 @@ class JobTracker:
     def on_executing(self, prompt_id: str | None, node: str | None) -> None:
         with self._lock:
             job = self._jobs.get(prompt_id or self.running_id or "")
-            if job is None:
+            if job is None or job.state not in ACTIVE_STATES:
                 return
             if job.node and job.node != node:
                 job.done_nodes.add(job.node)
@@ -165,7 +165,7 @@ class JobTracker:
         now = time.monotonic()
         with self._lock:
             job = self._jobs.get(prompt_id or self.running_id or "")
-            if job is None:
+            if job is None or job.state not in ACTIVE_STATES:
                 return
             if node is not None:
                 job.node = str(node)
@@ -208,6 +208,7 @@ class JobTracker:
             job.finished = time.time()
             job.error = error
             job.eta = None
+            job.stopping = False
             if outputs:
                 for o in outputs:
                     if o not in job.outputs:
@@ -220,6 +221,14 @@ class JobTracker:
         if self._on_finished:
             self._on_finished(job)
         return job
+
+    def mark_stopping(self, prompt_id: str) -> None:
+        with self._lock:
+            job = self._jobs.get(prompt_id)
+            if job is None or job.state not in ACTIVE_STATES or job.stopping:
+                return
+            job.stopping = True
+        self._emit(job)
 
     def mark_lost(self, reason: str = "ComfyUI restarted before this job finished") -> None:
         for job in self.active():

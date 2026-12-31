@@ -290,6 +290,7 @@ export class PromptEditor {
       }
       if (/^[\d.]+$/.test(t) || t.length < 2) return this.hideAc();
       const res = await api.get("/api/tags?" + qs({ q: t, limit: 12 }));
+      if (this.acToken !== tok) return;           // you've typed on since
       this.showAc(res.items.map((it) => ({ label: it.tag.replace(/_/g, " "), insert: it.insert, kind: "tag",
         meta: it.alias ? `→ ${it.alias.replace(/_/g, " ")}` : compact(it.count), category: it.category })));
     } catch { this.hideAc(); }

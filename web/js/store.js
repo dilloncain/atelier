@@ -30,6 +30,7 @@ function applySnapshot(s) {
   Object.assign(store, { comfy: s.comfy, supervisor: s.supervisor, queue: s.queue, counts: s.counts,
                          secrets: s.secrets, settings: s.settings, app: s.app });
   store.jobs = new Map((s.jobs || []).map((j) => [j.id, j]));
+  store.ready = true;
   store.downloads = new Map((s.downloads || []).map((d) => [d.id, d]));
 }
 
@@ -50,7 +51,7 @@ export function connect() {
   };
   const kinds = ["hello", "comfy", "supervisor", "queue", "stats", "job", "job_outputs", "preview", "download",
                  "download_removed", "downloads_cleared", "models_changed", "addons", "texture", "hash", "hash_done", "toast", "settings",
-                 "gallery_removed", "describe", "video_done", "update", "prompt_inbox", "studio", "materials"];
+                 "gallery_removed", "gallery_added", "describe", "video_done", "update", "prompt_inbox", "studio", "materials"];
   for (const k of kinds) {
     source.addEventListener(k, (ev) => {
       let data = null;

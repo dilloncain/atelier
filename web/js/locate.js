@@ -104,13 +104,13 @@ export function openModelFinder(onLinked = () => {}) {
           const folders = {};
           for (const [k, { cb, paths }] of Object.entries(checks)) if (cb.checked) folders[k] = paths;
           if (!Object.keys(folders).length) return toast("Tick at least one folder.", "info");
-          e.currentTarget.disabled = true;
+          const el = e.currentTarget; el.disabled = true;
           try {
             const r = await api.post("/api/locate/link", { name: `${it.label} ${it.path.split(/[\\/]/).filter(Boolean).pop() || ""}`, folders });
             toast(r.message, "success", r.restart_comfy ? { action: { label: "Restart ComfyUI", run: () => api.post("/api/comfy/restart", { force: true }).catch(errorToast) } } : {});
-            e.currentTarget.lastChild.textContent = "Linked";
+            el.lastChild.textContent = "Linked";
             loadLinked(); onLinked();
-          } catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+          } catch (err) { errorToast(err); el.disabled = false; }
         }, { cls: `small ${it.linked ? "" : "primary"}`, ico: "link", disabled: it.linked });
         append(found, h("div", { class: "panel panel-pad", style: { display: "grid", gap: "8px", background: "var(--sunken)" } },
           h("div", { class: "row", style: { alignItems: "flex-start" } },

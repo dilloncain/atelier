@@ -57,6 +57,10 @@ class VideoView {
     this.offs.push(on("video:prompt", (p) => { store.pendingVideoPrompt = null; this.takePrompt(p); this.renderLeft(); }));
     this.offs.push(on("video:load", (img) => { this.image = img; store.pendingVideo = null; this.renderLeft(); }));
     this.offs.push(on("job", (j) => this.onJob(j)));
+    this.offs.push(on("snapshot", () => this.resync()));
+    this.focus = () => this.loadList({ quiet: true });          // clips deleted in Explorer disappear
+    window.addEventListener("focus", this.focus);
+    this.resync(false);
     this.offs.push(on("video_done", () => this.loadList()));
     this.offs.push(on("download", (d) => { if (["done", "error"].includes(d.state)) this.loadStatus(); else this.renderSetupProgress(); }));
     this.offs.push(on("models_changed", () => this.loadStatus()));
@@ -76,7 +80,8 @@ class VideoView {
 
   unmount() {
     if (this.saveTimer) { clearTimeout(this.saveTimer); api.post("/api/ui-state", { key: "video", value: this.o }).catch(() => {}); }
-    this.offs.forEach((f) => f()); document.removeEventListener("paste", this.paste); document.removeEventListener("keydown", this.keys); }
+    this.offs.forEach((f) => f()); document.removeEventListener("paste", this.paste); document.removeEventListener("keydown", this.keys);
+    window.removeEventListener("focus", this.focus); }
   save() {
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => { this.profiles.refresh(); api.post("/api/ui-state", { key: "video", value: this.o }).catch(() => {}); }, 300);
@@ -90,9 +95,22 @@ class VideoView {
     this.renderLeft();
   }
 
-  async loadList() {
-    try { this.items = (await api.get("/api/video/list?limit=60")).items; } catch { this.items = []; }
-    if (!this.current && this.items.length) this.current = this.items[0].id;
+  /** Which videos are being made: picks up ones started earlier, and drops ones that ended while disconnected. */
+  resync(reload = true) {
+    const live = (j) => !!j && ["queued", "running"].includes(j.state);
+    for (const j of store.jobs.values()) if (j.summary?.video && live(j)) this.jobs.add(j.id);
+    let ended = false;
+    for (const id of [...this.jobs]) if (!live(store.jobs.get(id))) { this.jobs.delete(id); ended = true; }
+    if (reload && ended) this.loadList();
+    this.renderJobs();
+  }
+
+  async loadList({ quiet = false } = {}) {
+    const sig = (list) => (list || []).map((x) => x.id).join("|");
+    const before = sig(this.items);
+    try { this.items = (await api.get("/api/video/list?limit=60")).items; } catch { this.items = this.items || []; }
+    if (quiet && sig(this.items) === before) return;            // nothing changed: don't restart the video that's playing
+    if (!this.items.some((x) => x.id === this.current)) this.current = this.items[0]?.id || null;
     this.renderRight();
   }
 
@@ -289,9 +307,9 @@ class VideoView {
         h("p", { class: "muted", style: { margin: "0 0 8px", fontSize: "13px" } },
           "Your models also need Wan's text encoder and VAE (about 6.9 GB, from Comfy-Org on Hugging Face)."),
         btn("Download them", async (e) => {
-          e.currentTarget.disabled = true;
+          const el = e.currentTarget; el.disabled = true;
           try { await api.post("/api/video/download", { model: "custom", mode: this.mode, fast: false }); toast("Downloads queued", "success"); }
-          catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+          catch (err) { errorToast(err); el.disabled = false; }
         }, { cls: "primary small", ico: "download" })) : null);
     return wrap;
   }
@@ -312,9 +330,9 @@ class VideoView {
             try { await api.post("/api/comfy/restart", {}); toast("Restarting ComfyUI…", "info"); } catch (err) { errorToast(err); }
           }, { cls: "primary", ico: "rotate-cw" })
         : g.needs_restart ? null : btn(g.installing ? "Installing…" : "Install GGUF support", async (e) => {
-            e.currentTarget.disabled = true;
+            const el = e.currentTarget; el.disabled = true;
             try { const r = await api.post("/api/addons/gguf/install", {}); toast(r.message, "info"); }
-            catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+            catch (err) { errorToast(err); el.disabled = false; }
           }, { cls: "primary", ico: "puzzle", disabled: g.installing }));
   }
 
@@ -350,9 +368,9 @@ class VideoView {
           it.choices.map((n) => h("option", { value: n, selected: o.interp === n }, n ? `${n}× frames` : "Off")))),
       out,
       o.interp && !it.ready ? btn(it.downloading ? "Downloading…" : `Download (${fmtBytes(it.size)})`, async (e) => {
-        e.currentTarget.disabled = true;
+        const el = e.currentTarget; el.disabled = true;
         try { await api.post("/api/video/download", { model: o.model, mode: this.mode, fast: false, extra: "interp" }); toast("Download queued", "success"); }
-        catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+        catch (err) { errorToast(err); el.disabled = false; }
       }, { cls: "small", ico: "download", disabled: it.downloading }) : null);
   }
 
@@ -477,9 +495,9 @@ class VideoView {
       h("ul", { class: "file-list" }, files.map((f) => h("li", {}, h("span", {}, f.file), h("span", { class: "num faint" }, fmtBytes(f.size))))),
       this.setupProgress,
       btn(ms.downloading.length ? "Downloading…" : `Download ${fmtBytes(total)}`, async (e) => {
-        e.currentTarget.disabled = true;
+        const el = e.currentTarget; el.disabled = true;
         try { const r = await api.post("/api/video/download", { model: o.model, mode: this.mode, fast: o.fast }); toast(`${r.jobs.length} download${r.jobs.length === 1 ? "" : "s"} queued`, "success"); }
-        catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+        catch (err) { errorToast(err); el.disabled = false; }
       }, { cls: "primary", ico: "download", disabled: ms.downloading.length > 0 }));
     this.renderSetupProgress();
     return card;

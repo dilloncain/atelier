@@ -668,7 +668,7 @@ class VideoStudio:
         root = self.app.comfy_paths().output
         added = []
         for o in job.outputs:
-            rel = "/".join(p for p in (o.get("subfolder") or "", o.get("filename") or "") if p)
+            rel = "/".join(p for p in (o.get("subfolder") or "", o.get("filename") or "") if p).replace("\\", "/")
             if Path(rel).suffix.lower() in VIDEO_EXTS and (root / rel).is_file():
                 added.append(rel)
                 with self._lock:
@@ -692,7 +692,10 @@ class VideoStudio:
                     p = Path(dirpath) / fn
                     if p.suffix.lower() in VIDEO_EXTS:
                         rel = p.relative_to(root).as_posix()
-                        st = p.stat()
+                        try:
+                            st = p.stat()
+                        except OSError:           # deleted while listing
+                            continue
                         items.append({"id": rel, "name": fn, "size": st.st_size, "mtime": st.st_mtime,
                                       "meta": self.meta.get(rel)})
         items.sort(key=lambda x: x["mtime"], reverse=True)

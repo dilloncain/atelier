@@ -21,6 +21,11 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 SKIP_DIRS = {".trash", "companion_meta", "_thumbs", ".atelier", "texture_tmp", "materials", "materials_raw"}   # texture_tmp: tiles mid-pass
 
 
+def _is_link(entry: os.DirEntry) -> bool:
+    """Links aren't followed, the same as os.walk in scan()."""
+    return entry.is_symlink() or bool(getattr(entry, "is_junction", lambda: False)())
+
+
 @dataclass
 class GalleryItem:
     id: str           # path relative to the output folder, with forward slashes
@@ -50,6 +55,9 @@ class Gallery:
         self._save_data = Debouncer(self._write_data, 0.5)
         self._save_index = Debouncer(self._write_index, 3.0)
         self._indexer: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._names: set[str] | None = None   # what the watcher saw last time
+        self._names_root: Path | None = None
 
     @property
     def root(self) -> Path:
@@ -103,6 +111,66 @@ class Gallery:
     def start_indexer(self) -> None:
         self._indexer = threading.Thread(target=self._index_all, name="gallery-index", daemon=True)
         self._indexer.start()
+
+    # -- noticing changes made outside Atelier ------------------------------------------
+    def start_watcher(self) -> None:
+        threading.Thread(target=self._watch, name="gallery-watch", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _watch(self) -> None:
+        pause = 2.0
+        while not self._stop.wait(pause):
+            if not self.bus.subscriber_count:
+                continue                      # nobody is looking; differences are reported to the next window
+            started = time.monotonic()
+            try:
+                self.check_folder()
+            except Exception:
+                log.exception("Checking the output folder failed")
+            pause = max(2.0, min(60.0, (time.monotonic() - started) * 20))   # at most 5% of the time on huge folders
+
+    def _list_names(self, root: Path) -> set[str] | None:
+        """Every image id under ``root`` (names only, so it's quick), or None if the folder can't be read right now."""
+        names: set[str] = set()
+        stack = [(str(root), "")]
+        while stack:
+            folder, prefix = stack.pop()
+            try:
+                with os.scandir(folder) as entries:
+                    for e in entries:
+                        if e.is_dir():
+                            if e.name not in SKIP_DIRS and not e.name.startswith(".") and not _is_link(e):
+                                stack.append((e.path, f"{prefix}{e.name}/"))
+                        elif os.path.splitext(e.name)[1].lower() in IMAGE_EXTS:
+                            names.add(prefix + e.name)
+            except FileNotFoundError:
+                if not prefix:
+                    return None
+            except OSError:
+                return None                   # unreadable is not the same as deleted
+        return names
+
+    def check_folder(self) -> None:
+        """Publish ``gallery_removed`` / ``gallery_added`` for files deleted, moved or added since the last check."""
+        root = self.root
+        with self._lock:
+            before = self._names if self._names_root == root else None
+        now = self._list_names(root)
+        if now is None:
+            return
+        with self._lock:
+            self._names, self._names_root = now, root
+        if before is None:
+            return
+        removed, added = before - now, now - before
+        if removed or added:
+            self.invalidate()
+        if removed:
+            self.bus.publish("gallery_removed", {"ids": sorted(removed)})
+        if added:
+            self.bus.publish("gallery_added", {"count": len(added)})
 
     def _index_all(self) -> None:
         try:
@@ -269,6 +337,8 @@ class Gallery:
         removed = winutil.recycle(paths, fallback_dir=self.root / ".trash")
         removed_ids = {p.resolve().relative_to(self.root.resolve()).as_posix() for p in removed}
         with self._lock:
+            if self._names is not None:
+                self._names -= removed_ids    # already announced by the caller
             self._favorites -= removed_ids
             for b in self._boards.values():
                 b["items"] = [x for x in b.get("items") or [] if x not in removed_ids]

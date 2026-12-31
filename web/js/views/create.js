@@ -67,12 +67,14 @@ class CreateView {
     await this.loadOptions();
     this.loadFavorites();
     if (store.pendingCreate) { this.applyLoad(store.pendingCreate); store.pendingCreate = null; }
-    if (this.session[0]) this.show(this.session[0].id);
+    const latest = this.session.find((s) => s.id);
+    if (latest) this.show(latest.id);
     this.resumeActive();
     this.wire();
+    if (store.ready) this.resync();     // otherwise the first snapshot does it
   }
 
-  unmount() { this.offs.forEach((f) => f()); document.removeEventListener("keydown", this.keyHandler); this.persist(); }
+  unmount() { this.offs.forEach((f) => f()); document.removeEventListener("keydown", this.keyHandler); clearTimeout(this.cmpTimer); this.persist(); }
 
   wire() {
     this.offs.push(on("job", (j) => this.onJob(j)));
@@ -80,12 +82,11 @@ class CreateView {
     this.offs.push(on("preview", (p) => this.onPreview(p)));
     this.offs.push(on("models_changed", () => { invalidateOptions(); this.loadOptions(); }));
     this.offs.push(on("comfy", () => this.updateGenerateButton()));
+    this.offs.push(on("queue", () => this.updateGenerateButton()));
+    this.offs.push(on("supervisor", () => this.updateGenerateButton()));
+    this.offs.push(on("snapshot", () => this.resync()));
     this.offs.push(on("create:load", (p) => { this.applyLoad(p); store.pendingCreate = null; }));
-    this.offs.push(on("gallery_removed", (d) => {
-      this.session = this.session.filter((s) => !d.ids.includes(s.id));
-      if (d.ids.includes(this.current)) this.current = null;
-      this.renderStrip(); this.renderStage();
-    }));
+    this.offs.push(on("gallery_removed", (d) => this.forget(d.ids)));
     const favHandler = (e) => this.posEditor.setFavorites(e.detail.tags);
     document.addEventListener("atelier:favorites", favHandler);
     this.offs.push(() => document.removeEventListener("atelier:favorites", favHandler));
@@ -1054,11 +1055,13 @@ class CreateView {
       if (res.jobs[0]) { this.lastSeed = res.jobs[0].summary.seed; this.activeJob = res.jobs[0].id; }
       if (useGrid) {
         const xs = this.axisValues(c.x), ys = this.axisValues(c.y);
-        this.compare = { batch: res.batch_id, xs, ys, xParam: c.x.param, yParam: c.y.param, cells: new Map(), images: new Map(),
+        this.compare = { batch: res.batch_id, xs, ys, xParam: c.x.param, yParam: c.y.param, cells: new Map(), images: new Map(), stopped: new Set(),
           ar: `${this.s.width} / ${this.s.height}` };
         res.jobs.forEach((j, i) => this.compare.cells.set(j.id, { xi: variants[i].xi, yi: variants[i].yi }));
+        variants.slice(res.jobs.length).forEach((v) => this.compare.stopped.add(`${v.xi},${v.yi}`));   // never queued
       } else this.compare = null;
       res.jobs.forEach((j) => this.session.unshift({ pending: j.id, batch: res.batch_id }));
+      this.persistSession();            // so results that finish while another page is open are found again
       res.notes.forEach((n) => toast(n, "warn"));
       this.renderStrip();
       this.renderStage();
@@ -1071,15 +1074,85 @@ class CreateView {
     }
   }
 
-  cancel(jobId) { api.post(`/api/jobs/${jobId}/cancel`).catch(errorToast); }
+  cancel(jobId) {
+    if (store.jobs.get(jobId)?.stopping) return;
+    api.post(`/api/jobs/${jobId}/cancel`).catch(errorToast);
+  }
+
+  /** An image didn't load. Only forget it if it's really gone, not because Atelier is restarting. */
+  async checkGone(id) {
+    try { await api.get(`/api/gallery/details?id=${encodeURIComponent(id)}`); }
+    catch (e) { if (e.status === 404) this.forget([id]); }
+  }
+
+  /** Images that no longer exist: drop them from the strip, the grid and the canvas. */
+  forget(ids) {
+    const gone = new Set(ids);
+    const at = this.session.findIndex((s) => s.id === this.current);
+    const had = this.session.length;
+    this.session = this.session.filter((s) => !gone.has(s.id));
+    let grid = false;
+    if (this.compare) for (const [cell, id] of this.compare.images) if (gone.has(id)) { this.compare.images.delete(cell); this.compare.stopped.add(cell); grid = true; }
+    const shown = gone.has(this.current);
+    if (shown) {                        // show the neighbour instead of leaving the deleted picture up
+      const rest = this.session.filter((s) => s.id);
+      this.current = (rest[Math.min(Math.max(at, 0), rest.length - 1)] || {}).id || null;
+    }
+    if (this.session.length !== had) this.persistSession();
+    if (grid || (shown && !this.activeJob && !this.compare)) this.renderStage();
+    this.renderStrip();
+  }
+
+  /** The live connection came back: catch up with whatever happened while it was gone. */
+  resync() {
+    for (const j of store.jobs.values()) if (["running", "queued"].includes(j.state) && isImageJob(j)) this.myJobs.add(j.id);
+    const live = (id) => ["running", "queued"].includes(store.jobs.get(id)?.state);
+    const next = [];
+    for (const it of this.session) {
+      if (!it.pending || live(it.pending)) { next.push(it); continue; }
+      const j = store.jobs.get(it.pending);
+      if (j?.state !== "done") { this.stopCell(it.pending); continue; }
+      for (const o of j.outputs || []) {
+        const id = [o.subfolder, o.filename].filter(Boolean).join("/").replace(/\\/g, "/");
+        if (!next.some((s) => s.id === id)) next.push({ id, job: j.id, batch: j.batch_id, variant: j.variant });
+        const cell = this.compare?.cells.get(j.id);
+        if (cell) this.compare.images.set(`${cell.xi},${cell.yi}`, id);
+      }
+    }
+    this.session = next;
+    this.persistSession();
+    if (!live(this.activeJob)) {
+      const had = this.activeJob;
+      this.activeJob = null;
+      if (had) this.current = next.find((s) => s.job === had)?.id || this.current;
+    }
+    this.pickNextActive();
+    this.renderStrip();
+    this.updateGenerateButton();
+  }
+
+  stopCell(jobId) {
+    const cell = this.compare?.cells.get(jobId);
+    if (!cell) return false;
+    this.compare.stopped.add(`${cell.xi},${cell.yi}`);
+    return true;
+  }
+
+  /** This page's unfinished jobs, in the order they run. */
+  liveJobs() {
+    const rank = (j) => (j.state === "running" ? 0 : 1);
+    return [...store.jobs.values()].filter((j) => this.myJobs.has(j.id) && (j.state === "running" || j.state === "queued"))
+      .sort((a, b) => rank(a) - rank(b) || a.created - b.created);
+  }
 
   resumeActive() {
-    const active = [...store.jobs.values()].filter((j) => j.state === "running" || j.state === "queued");
-    if (active.length) { active.forEach((j) => this.myJobs.add(j.id)); this.activeJob = (active.find((j) => j.state === "running") || active[0]).id; this.renderStage(); }
+    for (const j of store.jobs.values()) if (["running", "queued"].includes(j.state) && isImageJob(j)) this.myJobs.add(j.id);
+    const next = this.liveJobs()[0];
+    if (next) { this.activeJob = next.id; this.renderStage(); }
   }
 
   onJob(j) {
-    if (j.summary?.video) return;
+    if (!isImageJob(j)) return;
     if (!this.myJobs.has(j.id)) { if (j.state === "running" || j.state === "queued") this.myJobs.add(j.id); else return; }
     if (j.state === "running" && this.activeJob !== j.id) {
       const cur = store.jobs.get(this.activeJob);
@@ -1088,6 +1161,7 @@ class CreateView {
     if (["error", "interrupted", "lost"].includes(j.state)) {
       const idx = this.session.findIndex((x) => x.pending === j.id);
       if (idx >= 0) this.session.splice(idx, 1);
+      if (this.stopCell(j.id) && this.activeJob !== j.id) this.renderStage();
       if (j.state === "error") toast(j.error || "Generation failed", "error");
       this.renderStrip();
       if (this.activeJob === j.id) this.pickNextActive();
@@ -1097,7 +1171,7 @@ class CreateView {
   }
 
   pickNextActive() {
-    const next = [...store.jobs.values()].find((x) => this.myJobs.has(x.id) && (x.state === "running" || x.state === "queued"));
+    const next = this.liveJobs()[0];
     this.activeJob = next ? next.id : null;
     this.renderStage();
   }
@@ -1124,7 +1198,8 @@ class CreateView {
   }
 
   onPreview(p) {
-    if (!this.activeJob || (p.job && p.job !== this.activeJob)) return;
+    const job = this.activeJob;
+    if (!job || (p.job && p.job !== job) || store.jobs.get(job)?.state !== "running") return;
     if (this.compare) return;
     this.previewSeq = p.seq;
     if (this.previewLoading) return;
@@ -1133,8 +1208,8 @@ class CreateView {
     img.onload = () => {
       this.previewLoading = false;
       const el = this.stage?.querySelector(".frame-img");
-      if (el && this.activeJob) { el.src = img.src; el.classList.add("preview"); el.classList.remove("hidden"); this.fitFrame(img.naturalWidth, img.naturalHeight); }
-      if (this.previewSeq > p.seq) this.onPreview({ seq: this.previewSeq, job: this.activeJob });
+      if (el && this.activeJob === job && this.frame && !this.frame.classList.contains("done")) { el.src = img.src; el.classList.add("preview"); el.classList.remove("hidden"); this.fitFrame(img.naturalWidth, img.naturalHeight); }
+      if (this.previewSeq > p.seq && this.activeJob === job) this.onPreview({ seq: this.previewSeq, job });
     };
     img.onerror = () => { this.previewLoading = false; };
     img.src = `/api/preview?seq=${p.seq}`;
@@ -1177,7 +1252,8 @@ class CreateView {
     } else {
       const it = this.session.find((x) => x.id === this.current);
       img.onload = () => { img.classList.remove("hidden"); this.fitFrame(img.naturalWidth, img.naturalHeight); this.setLeaf(1); };
-      img.onerror = () => { this.current = null; this.renderStage(); };
+      const id = this.current;
+      img.onerror = () => { if (this.current === id) this.checkGone(id); };
       img.src = fileUrl(this.current);
       img.addEventListener("click", () => window.open(fileUrl(this.current), "_blank"));
       this.renderResultInfo(it);
@@ -1221,11 +1297,11 @@ class CreateView {
     const queuedAhead = job.state === "queued" ? (job.number ?? null) : null;
     append(this.infoEl, 
       h("span", { class: "dot busy" }),
-      h("strong", {}, job.state === "queued" ? (queuedAhead ? `Waiting · ${queuedAhead} ahead` : "Waiting in queue") : (job.stage_label || "Working")),
+      h("strong", {}, job.stopping ? "Stopping…" : job.state === "queued" ? (queuedAhead ? `Waiting · ${queuedAhead} ahead` : "Waiting in queue") : (job.stage_label || "Working")),
       job.state === "running" && job.max ? h("span", { class: "num" }, `${job.value}/${job.max}`) : null,
       job.eta ? h("span", { class: "num" }, `about ${fmtDuration(job.eta)} left`) : null,
       h("span", { class: "num faint" }, `seed ${job.summary?.seed ?? ""}`),
-      btn("Stop", () => this.cancel(job.id), { cls: "small ghost", ico: "square" }));
+      btn("Stop", () => this.cancel(job.id), { cls: "small ghost", ico: "square", disabled: !!job.stopping }));
     const more = [...store.jobs.values()].filter((x) => this.myJobs.has(x.id) && x.id !== job.id && (x.state === "queued" || x.state === "running")).length;
     if (more) append(this.infoEl, h("span", { class: "faint" }, `+${more} more queued`));
   }
@@ -1294,7 +1370,7 @@ class CreateView {
       }
       append(this.stripEl, h("button", { type: "button", role: "listitem", "aria-current": String(it.id === this.current && !this.activeJob && !this.compare), title: it.variant && typeof it.variant === "string" ? it.variant : "",
         onclick: () => this.show(it.id) },
-        h("img", { src: thumbUrl(it.id, 256), alt: "", loading: "lazy", onerror: (e) => e.target.closest("button").remove() })));
+        h("img", { src: thumbUrl(it.id, 256), alt: "", loading: "lazy", onerror: () => this.checkGone(it.id) })));
     }
     if (this.compare) {
       this.stripEl.prepend(h("button", { type: "button", title: "Back to the compare grid", "aria-current": "true", onclick: () => this.renderStage() }, icon("layout-grid")));
@@ -1313,18 +1389,25 @@ class CreateView {
         const id = c.images.get(`${xi},${yi}`);
         append(grid, h("div", { class: "cell" }, id
           ? h("img", { src: thumbUrl(id, 512), alt: `${x ?? ""} ${y ?? ""}`, onclick: () => this.show(id) })
+          : c.stopped.has(`${xi},${yi}`) ? h("div", { class: "ph", title: "Stopped or deleted" }, icon("ban"))
           : h("div", { class: "ph" }, icon("loader-circle", "spinner"))));
       });
     });
     this.stage.style.placeItems = "start center";
     append(this.stage, grid);
-    const done = c.images.size, total = cols * rows;
-    append(this.infoEl, h("strong", {}, done < total ? `Compare grid · ${done} of ${total}` : "Compare grid"),
+    const done = c.images.size, total = cols * rows, waiting = total - done - c.stopped.size > 0;
+    append(this.infoEl, h("strong", {}, done < total ? `Compare grid · ${done} of ${total}${waiting ? "" : ", stopped"}` : "Compare grid"),
       h("span", { class: "faint" }, "Click an image to open it"),
-      done < total ? btn("Stop", () => api.post("/api/jobs/cancel-all").catch(errorToast), { cls: "small ghost", ico: "square" }) : null);
+      waiting ? btn("Stop", () => api.post("/api/jobs/cancel-all").catch(errorToast), { cls: "small ghost", ico: "square" }) : null);
     requestAnimationFrame(() => { this.stage.style.placeItems = ""; });
-    if (done < total) { clearTimeout(this.cmpTimer); this.cmpTimer = setTimeout(() => this.compare && this.renderStage(), 1500); }
+    if (waiting) { clearTimeout(this.cmpTimer); this.cmpTimer = setTimeout(() => this.compare && this.renderStage(), 1500); }
   }
+}
+
+/** Create shows its own pictures; Video, Studio, Texture and Materials jobs have their own pages. */
+function isImageJob(j) {
+  const s = j.summary || {};
+  return !(s.video || s.studio || s.texture || s.material || s.describe);
 }
 
 function archOk(loraArch, modelArch) {

@@ -338,7 +338,7 @@ def link_folders(comfy_dir: Path, name: str, folders: dict[str, list[str]]) -> P
     path = comfy_dir / "extra_model_paths.yaml"
     try:
         text = path.read_text("utf-8")
-    except OSError:
+    except FileNotFoundError:             # any other problem is reported: never write over a file we couldn't read
         text = ""
     # drop an earlier section with the same name
     out, skipping = [], False

@@ -243,9 +243,9 @@ class DescribeView {
           t.installing ? "Installing the timm Python package…" : "The timm Python package, added to ComfyUI's Python (nothing else is changed)")),
       dl ? h("div", { class: "bar" }, h("i", { style: { width: `${pct}%` } })) : null,
       btn(dl || t.installing ? "Setting up…" : "Set up tagger", async (e) => {
-        e.currentTarget.disabled = true;
+        const el = e.currentTarget; el.disabled = true;
         try { const r = await api.post("/api/describe/setup"); toast(r.message, "info"); this.loadStatus(); }
-        catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+        catch (err) { errorToast(err); el.disabled = false; }
       }, { cls: "primary", ico: "download", disabled: !!dl || t.installing }));
   }
 
@@ -260,9 +260,9 @@ class DescribeView {
           h("div", { class: "grow" }, h("div", { style: { fontWeight: 500 } }, m.label), h("div", { class: "faint", style: { fontSize: "12.5px" } }, `${m.file} · ${fmtBytes(m.size)}`)),
           d ? h("span", { class: "badge warn" }, d.total ? `${Math.round((100 * d.done) / d.total)}%` : "Starting")
             : btn("Download", async (e) => {
-              e.currentTarget.disabled = true;
+              const el = e.currentTarget; el.disabled = true;
               try { await api.post("/api/describe/vlm-download", { file: m.file }); toast(`Downloading ${m.label}`, "success"); this.loadStatus(); }
-              catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+              catch (err) { errorToast(err); el.disabled = false; }
             }, { cls: "small", ico: "download" }));
       }),
       h("p", { class: "faint", style: { margin: 0, fontSize: "12px" } }, "Already have Qwen3.5, Qwen3-VL or Gemma in ComfyUI's text_encoders folder? It shows up here automatically."));

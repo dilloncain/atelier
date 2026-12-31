@@ -335,12 +335,25 @@ class Describer:
             raise DescribeError(exc.message) from exc
         pid = result["prompt_id"]
         deadline = time.monotonic() + 600
+        polls = missing = 0
         while time.monotonic() < deadline:
             time.sleep(0.8)
-            entry = self.app.comfy.history(pid)
-            if not entry:
-                continue
+            polls += 1
+            try:
+                entry = self.app.comfy.history(pid)
+                if not entry:
+                    if polls % 4 == 0:            # taken out of the queue? Then nothing will ever come back.
+                        q = self.app.comfy.queue()
+                        waiting = [i[1] for k in ("queue_running", "queue_pending") for i in q.get(k) or []]
+                        missing = 0 if pid in waiting else missing + 1
+                        if missing >= 2:
+                            raise DescribeError("The description was cancelled.", "cancelled")
+                    continue
+            except ComfyError as exc:
+                raise DescribeError(f"Lost contact with ComfyUI: {exc.message}") from exc
             status = entry.get("status") or {}
+            if any(m and m[0] == "execution_interrupted" for m in status.get("messages") or []):
+                raise DescribeError("The description was cancelled.", "cancelled")
             if status.get("status_str") == "error":
                 msgs = [m[1] for m in status.get("messages", []) if m and m[0] == "execution_error"]
                 msg = (msgs[0].get("exception_message") if msgs else "") or "ComfyUI reported an error"

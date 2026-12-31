@@ -116,8 +116,8 @@ class SettingsView {
       h("div", { class: "row", style: { justifyContent: "flex-end" } },
         btn("Check now", async (e) => { e.currentTarget.disabled = true; await this.renderUpdate(true); }, { cls: "small", ico: "refresh-cw" }),
         u.available ? btn(`Install ${u.latest.version}`, async (e) => {
-          e.currentTarget.disabled = true;
-          try { const r = await api.post("/api/update/install"); toast(r.message, "info"); } catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+          const el = e.currentTarget; el.disabled = true;
+          try { const r = await api.post("/api/update/install"); toast(r.message, "info"); } catch (err) { errorToast(err); el.disabled = false; }
         }, { cls: "small primary", ico: "download" }) : null)),
       u.available && u.latest.notes ? h("details", {}, h("summary", { class: "muted", style: { cursor: "pointer" } }, "What's new"),
         h("div", { class: "meta-block" }, h("div", { class: "value", style: { maxHeight: "260px" } }, u.latest.notes))) : null,
@@ -144,9 +144,9 @@ class SettingsView {
         h("div", {}, h("div", { class: "s-label" }, `${s.label} API key `, s.set ? h("span", { class: "badge ok" }, icon("check"), "Saved") : null), h("div", { class: "s-help" }, help)),
         h("div", { class: "row" }, input,
           btn("Save", async (e) => {
-            e.currentTarget.disabled = true;
+            const el = e.currentTarget; el.disabled = true;
             try { const r = await api.post("/api/settings/secret", { name, value: input.value }); this.data.secrets = r.secrets; store.secrets[name] = r.secrets[name].set; toast(r.note, r.note.includes("said") ? "warn" : "success"); this.render(); }
-            catch (err) { errorToast(err); e.currentTarget.disabled = false; }
+            catch (err) { errorToast(err); el.disabled = false; }
           }, { cls: "small" }),
           s.set ? btn("Remove", async () => { const r = await api.post("/api/settings/secret", { name, value: "" }); this.data.secrets = r.secrets; store.secrets[name] = false; toast("Removed", "success"); this.render(); }, { cls: "small ghost" }) : null)));
     }

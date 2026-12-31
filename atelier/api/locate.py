@@ -73,7 +73,10 @@ def register(r: Router, app: "App") -> None:
         root = app.comfy_paths().root
         if not root.exists():
             raise ApiError(409, "Set your ComfyUI folder first")
-        path = locate.link_folders(root, str(body.get("name") or "models"), clean)
+        try:
+            path = locate.link_folders(root, str(body.get("name") or "models"), clean)
+        except OSError as exc:
+            raise ApiError(409, f"Couldn't update extra_model_paths.yaml: {exc}") from exc
         app.library.invalidate()
         app.bus.publish("models_changed", {"kind": "*"})
         return {"ok": True, "file": str(path), "restart_comfy": app.monitor.online,

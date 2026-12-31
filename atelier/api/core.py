@@ -200,6 +200,13 @@ def settings_payload(app: "App") -> dict:
     }
 
 
+def _recent_jobs(app: "App") -> list[dict]:
+    """The latest jobs plus every waiting one: a page that reconnects must not lose track of a long queue."""
+    recent = app.jobs.list(30)
+    seen = {j.id for j in recent}
+    return [j.public() for j in recent + [j for j in app.jobs.active()[::-1] if j.id not in seen]]
+
+
 def snapshot(app: "App") -> dict:
     return {
         "app": {"version": __version__, "port": app.port, "started": app.started_at,
@@ -207,7 +214,7 @@ def snapshot(app: "App") -> dict:
         "comfy": app.monitor.status(),
         "supervisor": app.supervisor.info(),
         "queue": app.monitor.queue_counts,
-        "jobs": [j.public() for j in app.jobs.list(30)],
+        "jobs": _recent_jobs(app),
         "downloads": app.downloads.list()[:30],
         "counts": app.library.counts(),
         "secrets": {k: v["set"] for k, v in secrets_payload(app).items()},

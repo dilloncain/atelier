@@ -74,7 +74,7 @@ class LibraryView {
   async load() {
     try {
       const data = await api.get("/api/models");
-      this.all = data.items; this.kinds = data.kinds; this.counts = data.counts; this.hashing = data.hashing; this.hashQueue = data.hash_queue;
+      this.all = data.items; this.kinds = data.kinds; this.counts = data.counts; this.hashing = data.hashing?.path || null; this.hashQueue = data.hash_queue;
       this.renderSide(); this.renderMain();
     } catch (e) { errorToast(e, "Couldn't read the model folders"); }
   }
@@ -327,14 +327,18 @@ class LibraryView {
 
   async runSearch(more = false) {
     const st = this.searchState;
+    const run = this.searchRun = (this.searchRun || 0) + 1;    // a slower, older search must not add to newer results
     if (!more) { st.items = []; st.cursor = null; }
     this.detailRef = null;
     if (!more) { append(clear(this.resultsEl), h("div", { class: "empty" }, icon("loader-circle", "spinner"), " Searching…")); }
     try {
       const r = await api.get("/api/civitai/search?" + qs({ q: st.q, types: st.types.join(","), base: st.base.join(","), sort: st.sort, period: st.period, nsfw: st.nsfw ? 1 : "", cursor: more ? st.cursor : "" }));
+      if (run !== this.searchRun || st !== this.searchState) return;
       st.items.push(...r.items); st.cursor = r.next_cursor;
+      if (this.detailRef) return;                 // a model was opened meanwhile; "Back to results" shows these
       this.renderResults();
     } catch (e) {
+      if (run !== this.searchRun || this.detailRef) return;
       append(clear(this.resultsEl), h("div", { class: "empty" }, h("h2", {}, "Civitai didn't answer"), h("p", {}, e.message), btn("Try again", () => this.runSearch(), { cls: "primary" })));
     }
   }
@@ -384,6 +388,7 @@ class LibraryView {
     if (!known) append(clear(this.resultsEl), h("div", { class: "empty" }, icon("loader-circle", "spinner"), " Loading…"));
     try {
       const m = await api.get("/api/civitai/resolve?" + qs({ ref }));
+      if (this.detailRef !== ref) return;
       this.detailModel = m;
       this.renderDetail(m);
     } catch (e) { append(clear(this.resultsEl), h("div", { class: "empty" }, h("h2", {}, "Couldn't open that"), h("p", {}, e.message))); }

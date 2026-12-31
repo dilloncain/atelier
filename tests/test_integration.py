@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import socket
+import sys
 import time
 import unittest
 import urllib.error
@@ -751,6 +752,7 @@ class TextureTest(unittest.TestCase):
         cls.np, cls.Image = np, Image
         cls.env = Env(step_delay=0.0)
         cls.env.wait_online()
+        cls.env.app.texture._python = lambda: sys.executable    # the fake ComfyUI has no working Python on Windows
         m = cls.env.comfy_root / "models"
         write_safetensors(m / "checkpoints" / "prefect_illustrious_v8.fp16.safetensors", {
             "conditioner.embedders.0.transformer.text_model.embeddings.position_ids": ("I64", [1, 77]),

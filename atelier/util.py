@@ -35,16 +35,21 @@ def read_json(path: Path | str, default: Any = None) -> Any:
     inspected instead of being silently overwritten later.
     """
     path = Path(path)
-    try:
-        with open(path, "r", encoding="utf-8-sig") as fh:
-            return json.load(fh)
-    except FileNotFoundError:
-        return default
-    except (OSError, ValueError) as exc:
-        log.warning("Could not read %s: %s", path, exc)
-        with contextlib.suppress(OSError):
-            path.replace(path.with_name(path.name + ".corrupt"))
-        return default
+    for attempt in range(6):
+        try:
+            with open(path, "r", encoding="utf-8-sig") as fh:
+                return json.load(fh)
+        except FileNotFoundError:
+            return default
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, OSError) and attempt < 5:   # locked for a moment by antivirus or a sync tool
+                time.sleep(0.05 * (attempt + 1))
+                continue
+            log.warning("Could not read %s: %s", path, exc)
+            with contextlib.suppress(OSError):
+                path.replace(path.with_name(path.name + ".corrupt"))
+            return default
+    return default
 
 
 def write_json_atomic(path: Path | str, data: Any, *, indent: int | None = 2) -> None:
@@ -144,6 +149,7 @@ class Debouncer:
         self._fn = fn
         self._delay = delay
         self._lock = threading.Lock()
+        self._running = threading.Lock()      # one run at a time, so an older save can't finish last
         self._timer: threading.Timer | None = None
 
     def trigger(self) -> None:
@@ -163,7 +169,8 @@ class Debouncer:
 
     def _run(self) -> None:
         try:
-            self._fn()
+            with self._running:
+                self._fn()
         except Exception:  # pragma: no cover - logged, never raised into timer threads
             log.exception("Debounced task failed")
 

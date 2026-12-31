@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -29,12 +30,36 @@ def write_safetensors(path: Path, tensors: dict[str, tuple[str, list[int]]], met
     path.write_bytes(struct.pack("<Q", len(raw)) + raw + payload)
 
 
+def link(src: Path | str, dst: Path) -> None:
+    """A symlink, or on Windows without the symlink privilege a junction (folders) or a stub (files)."""
+    try:
+        os.symlink(src, dst)
+    except OSError:
+        if os.name != "nt":
+            raise
+        if Path(src).is_dir():
+            import _winapi
+            _winapi.CreateJunction(str(src), str(dst))
+        else:
+            Path(dst).write_bytes(b"")
+
+
+def remove_tree(root: Path) -> None:
+    """Delete a test folder without following junctions into the repository."""
+    for base in (root / "Atelier" / "atelier", root / "Atelier" / "web"):
+        try:
+            os.rmdir(base) if os.name == "nt" and not base.is_symlink() else base.unlink()
+        except OSError:
+            pass
+    shutil.rmtree(root, ignore_errors=True)
+
+
 def make_comfy_tree(root: Path) -> Path:
     comfy = root / "ComfyUI"
     (comfy / "comfy").mkdir(parents=True)
     (comfy / "main.py").write_text("# fake\n")
     (comfy / "venv" / "bin").mkdir(parents=True)
-    os.symlink(shutil.which("python3"), comfy / "venv" / "bin" / "python")
+    link(shutil.which("python3") or sys.executable, comfy / "venv" / "bin" / "python")
     m = comfy / "models"
     write_safetensors(m / "checkpoints" / "noobAI-XL-vpred-1.0.safetensors", {
         "conditioner.embedders.1.model.ln_final.weight": ("F16", [1280]),
@@ -83,8 +108,8 @@ def make_comfy_tree(root: Path) -> Path:
 def make_atelier_root(root: Path) -> Path:
     app_root = root / "Atelier"
     app_root.mkdir()
-    os.symlink(REPO / "atelier", app_root / "atelier")
-    os.symlink(REPO / "web", app_root / "web")
+    link(REPO / "atelier", app_root / "atelier")
+    link(REPO / "web", app_root / "web")
     return app_root
 
 
@@ -156,4 +181,4 @@ class Env:
         finally:
             if self.mock:
                 self.mock.stop()
-            shutil.rmtree(self.tmp, ignore_errors=True)
+            remove_tree(self.tmp)

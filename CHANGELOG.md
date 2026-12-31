@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.12.1 — 2026-12-31
+
+From Sildar's feedback: batches that got stuck, previews that didn't refresh, and an audit of the whole app.
+
+### Fixed
+- **Stopping a batch one image at a time** no longer leaves images generating, counted as "in queue" or stuck on "running". Atelier now checks ComfyUI's real queue when you press Stop and every few seconds while anything is waiting, and it recovers by itself if the connection to ComfyUI drops.
+- **Deleting images in Explorer** updates Create, the Gallery and the video list by themselves. A cancelled image no longer leaves its preview behind.
+- Compare grid: every cell is checked before anything is queued, and a grid that is stopped shows which cells won't come.
+- Studio: text typed just before leaving a page, filming or an update from ComfyUI is no longer lost, and the cursor stays put. Cancelling a cloud take, music or an upscale isn't shown as an error.
+- Texture: Cancel works while the tiles are still being cut, and a pass that fails to start no longer leaves tiles queued.
+- Downloads: an unexpected error can't stop later downloads from starting, Cancel works while waiting to retry, a finished but unchecked file is kept after a restart, and two files with the same name no longer mix.
+- Settings and keys: a file locked for a moment (antivirus, OneDrive) is read again instead of being set aside as damaged.
+- Prompts: a missing wildcard no longer stops the ones after it, and `{5$$a|b}` with too few options works.
+- Library: opens while a file is being identified, quick filter changes don't mix search results, and a rename can change only capitals.
+- Buttons in Settings, Video and Image to prompt can be pressed again after an error, without reloading.
+- Image to prompt stops waiting when its job is removed from ComfyUI's queue.
+
 ## 1.12.0 — 2026-12-27
 
 From Sildar's feedback.

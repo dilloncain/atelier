@@ -27,6 +27,7 @@ class FileServer:
     def __init__(self):
         self.seen_auth: list[tuple[str, str | None]] = []
         self.drop_after: int | None = None
+        self.fail_with: int | None = None       # answer every request with this HTTP status
         srv = self
 
         class H(BaseHTTPRequestHandler):
@@ -37,6 +38,13 @@ class FileServer:
 
             def do_GET(self):
                 srv.seen_auth.append((self.path, self.headers.get("Authorization")))
+                rng = self.headers.get("Range")
+                past_end = rng and int(rng.split("=")[1].split("-")[0]) >= len(PAYLOAD)
+                if srv.fail_with or past_end:
+                    self.send_response(srv.fail_with or 416)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if self.path.startswith("/redirect"):
                     self.send_response(307)
                     self.send_header("Location", f"http://localhost:{srv.port}/file/model.safetensors")
@@ -168,6 +176,61 @@ class DownloadTests(unittest.TestCase):
         self.assertGreaterEqual(job.attempts, 2)
         ranged = [p for p, _ in self.server.seen_auth if p.startswith("/file/e")]
         self.assertGreaterEqual(len(ranged), 2)
+
+    def part(self, name):
+        p = self.library.kind_dir("loras") / f"{name}.part"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def test_complete_part_is_checked_and_kept(self):
+        self.part("a.safetensors").write_bytes(PAYLOAD)      # Atelier closed while checking the file
+        job = self.wait(self.mgr.enqueue_url(self.server.url("/a"), kind="loras", filename="a.safetensors",
+                                             expected_sha256=PAYLOAD_SHA))
+        self.assertEqual((job.state, job.attempts), ("done", 1), job.error)
+        self.assertEqual(Path(job.final_path).read_bytes(), PAYLOAD)
+
+    def test_part_that_is_too_long_starts_again(self):
+        self.part("a.safetensors").write_bytes(b"x" * (len(PAYLOAD) + 5))
+        job = self.wait(self.mgr.enqueue_url(self.server.url("/a"), kind="loras", filename="a.safetensors",
+                                             expected_sha256=PAYLOAD_SHA))
+        self.assertEqual(job.state, "done", job.error)
+
+    def test_someone_elses_part_is_not_continued_without_a_checksum(self):
+        self.part("a.safetensors").write_bytes(b"another model")
+        job = self.wait(self.mgr.enqueue_url(self.server.url("/a"), kind="loras", filename="a.safetensors"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual(Path(job.final_path).read_bytes(), PAYLOAD)
+
+    def test_same_name_at_the_same_time_gets_its_own_file(self):
+        self.server.fail_with = 503                          # keeps the first one busy retrying
+        a = self.mgr.enqueue_url(self.server.url("/a"), kind="loras", filename="model.safetensors")
+        b = self.mgr.enqueue_url(self.server.url("/b"), kind="loras", filename="model.safetensors")
+        self.assertEqual((a.filename, b.filename), ("model.safetensors", "model_2.safetensors"))
+
+    def test_cancel_ends_the_wait_before_a_retry_at_once(self):
+        self.server.fail_with = 503
+        job = self.mgr.enqueue_url(self.server.url("/a"), kind="loras", filename="a.safetensors")
+        deadline = time.time() + 5
+        while "retrying" not in (job.message or "") and time.time() < deadline:
+            time.sleep(0.01)
+        self.mgr.cancel(job.id)
+        self.wait(job, timeout=1)
+        self.assertEqual((job.state, job.error), ("cancelled", None))
+        self.server.fail_with = None                         # and Retry starts with a fresh set of attempts
+        self.mgr.retry(job.id)
+        self.wait(job)
+        self.assertEqual((job.state, job.attempts), ("done", 1))
+
+    def test_unexpected_error_does_not_end_the_worker(self):
+        real = self.mgr._download
+        self.mgr._download = lambda job: {}["boom"]
+        with self.assertLogs("atelier.models.downloads", "ERROR"):
+            jobs = [self.wait(self.mgr.enqueue_url(self.server.url(f"/{i}"), kind="loras", filename=f"{i}.safetensors"))
+                    for i in range(3)]
+        self.assertEqual({j.state for j in jobs}, {"error"})
+        self.mgr._download = real
+        self.assertEqual(self.wait(self.mgr.enqueue_url(self.server.url("/ok"), kind="loras",
+                                                        filename="ok.safetensors")).state, "done")
 
     def test_authorization_not_forwarded_to_other_host(self):
         job = self.wait(self.mgr.enqueue_url(self.server.url("/redirect"), kind="loras",

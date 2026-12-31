@@ -30,6 +30,7 @@ Pixel work happens in ``tools/materialworker.py``; this module is standard libra
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -877,7 +878,8 @@ class MaterialStudio:
         letters = "bcdefghijklmnopqrstuvwxyz"
         for p in self._outputs(job):
             src = self.open({"path": str(p)})
-            name = next(f"{parent['name']}_{c}" for c in letters if f"{parent['name']}_{c}" not in siblings)
+            tags = itertools.chain(letters, (str(n) for n in itertools.count(2)))
+            name = next(f"{parent['name']}_{c}" for c in tags if f"{parent['name']}_{c}" not in siblings)
             siblings.add(name)
             opts = {**parent["options"], "mix_with": None}
             rec = self._start_material(src, {"maps": parent["maps"], "tile": parent.get("tile", True), "name": name,

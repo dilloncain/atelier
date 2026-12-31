@@ -464,7 +464,7 @@ class Studio:
     def episode(self, eid: str) -> dict[str, Any]:
         e = self._ep(eid)
         shots = [self.public_shot(self.db["shots"][s]) for s in e["shots"] if s in self.db["shots"]]
-        tasks = [t for t in self.tasks.values() if t.get("episode") == eid and t.get("kind") in ("export", "music")]
+        tasks = [t for t in list(self.tasks.values()) if t.get("episode") == eid and t.get("kind") in ("export", "music")]
         return {**e, "shots_data": shots, "seconds": round(sum(s["length"] for s in shots), 2),
                 "tasks": [{k: t.get(k) for k in ("id", "kind", "label", "progress", "stage")} for t in tasks],
                 "jobs": [p for p in e.get("pending", []) if (j := self.app.jobs.get(p.get("job") or "")) and
@@ -761,7 +761,8 @@ class Studio:
                                          "cost": quote["cost"], "width": info.get("width"), "height": info.get("height"),
                                          "fps": info.get("fps"), "seconds": info.get("duration")})
             except (cloud.CloudError, StudioError) as exc:
-                self._fail(s["id"], exc.message)
+                if exc.code != "cancelled":      # stopping a take isn't an error
+                    self._fail(s["id"], exc.message)
             except Exception as exc:  # pragma: no cover
                 log.exception("cloud take")
                 self._fail(s["id"], f"Cloud video failed ({exc}).")
@@ -784,12 +785,7 @@ class Studio:
                 if not job:
                     continue
                 try:
-                    if job.state == "running":
-                        self.app.comfy.interrupt(job.id)
-                    elif job.state == "queued":
-                        self.app.comfy.queue_delete([job.id])
-                        self.app.jobs.finish(job.id, "interrupted", error="Removed from the queue")
-                    n += 1
+                    n += self.app.monitor.cancel([job.id])
                 except Exception:
                     log.exception("cancel %s", p["job"])
         return {"cancelled": n}
@@ -914,7 +910,7 @@ class Studio:
                             e["music"] = {"ref": track["ref"], "volume": 0.35, "start": 0, "in": 0, "duck": True,
                                           "fade_in": 1.0, "fade_out": 2.0, "label": track["label"],
                                           "duration": info.get("seconds")}
-            else:
+            elif job.state != "interrupted":
                 e["error"] = job.error or "The music failed."
         self._changed(eid)
 
@@ -931,7 +927,7 @@ class Studio:
                           "volume": s.get("volume", 1.0)})
         if not clips:
             raise StudioError("Film and choose at least one take first.")
-        if any(t.get("kind") == "export" for t in self.tasks.values() if t.get("episode") == eid):
+        if any(t.get("kind") == "export" for t in list(self.tasks.values()) if t.get("episode") == eid):
             raise StudioError("This episode is already being exported.")
         w, h = ASPECTS[e["aspect"]]["export"]
         upscale = bool(body.get("upscale"))
@@ -1000,6 +996,6 @@ class Studio:
                     if Path(rel).suffix.lower() in VIDEO_EXTS:
                         e.setdefault("exports", []).insert(0, {"ref": self.output_ref(rel), "created": time.time(),
                                                                "upscaled": True})
-            else:
+            elif job.state != "interrupted":
                 e["error"] = job.error or "Upscaling failed."
         self._changed(eid)

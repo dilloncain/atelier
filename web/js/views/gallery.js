@@ -27,8 +27,11 @@ class GalleryView {
       this.toolbar, this.grid, this.sentinel));
     this.observer = new IntersectionObserver((e) => { if (e[0].isIntersecting) this.loadMore(); }, { rootMargin: "800px" });
     this.observer.observe(this.sentinel);
-    this.offs.push(on("job_outputs", debounce(() => this.reload(), 600)));
-    this.offs.push(on("gallery_removed", (d) => { this.items = this.items.filter((i) => !d.ids.includes(i.id)); this.renderGrid(); }));
+    const fresh = debounce(() => this.refresh(), 600);
+    this.offs.push(on("job_outputs", fresh));
+    this.offs.push(on("gallery_added", fresh));
+    this.offs.push(on("gallery_removed", (d) => this.removed(d.ids)));
+    this.offs.push(on("snapshot", fresh));
     this.keys = (e) => this.lightboxKey(e);
     document.addEventListener("keydown", this.keys);
     await Promise.all([this.loadBoards(), this.loadModels()]);
@@ -66,20 +69,71 @@ class GalleryView {
         : btn("Select", () => { this.selecting = true; this.renderToolbar(); this.renderGrid(); }, { cls: "small", ico: "square-check" }));
   }
 
-  async reload() { this.items = []; this.offset = 0; this.total = 0; this.done = false; clear(this.grid); await this.loadMore(); }
+  async reload() {
+    this.gen = (this.gen || 0) + 1;      // an answer to an older search is ignored
+    this.items = []; this.offset = 0; this.total = 0; this.done = false; this.loading = false;
+    clear(this.grid);
+    await this.loadMore();
+  }
+
+  page(offset, limit) {
+    const f = this.filter;
+    return api.get("/api/gallery?" + qs({ offset, limit, q: f.q, favorites: f.favorites ? 1 : "", board: f.board, model: f.model }));
+  }
 
   async loadMore() {
     if (this.loading || this.done) return;
+    const gen = this.gen;
     this.loading = true;
     try {
-      const f = this.filter;
-      const r = await api.get("/api/gallery?" + qs({ offset: this.offset, limit: PAGE, q: f.q, favorites: f.favorites ? 1 : "", board: f.board, model: f.model }));
-      this.items.push(...r.items); this.total = r.total; this.offset += r.items.length;
+      const r = await this.page(this.offset, PAGE);
+      if (gen !== this.gen) return;
+      const known = new Set(this.items.map((i) => i.id));
+      const items = r.items.filter((i) => !known.has(i.id));
+      this.items.push(...items); this.total = r.total; this.offset += r.items.length;
       this.done = r.items.length < PAGE;
-      this.appendTiles(r.items);
-      this.countEl.textContent = this.total ? `${this.total} image${this.total === 1 ? "" : "s"}` : "";
-      if (!this.items.length) this.grid.replaceWith(this.emptyEl()), this.grid = this.root.querySelector(".gal-grid") || this.grid;
-    } catch (e) { errorToast(e); } finally { this.loading = false; }
+      this.appendTiles(items);
+      this.showCount();
+      if (!this.items.length) this.renderGrid();
+    } catch (e) { if (gen === this.gen) errorToast(e); } finally { if (gen === this.gen) this.loading = false; }
+  }
+
+  showCount() { this.countEl.textContent = this.total ? `${this.total} image${this.total === 1 ? "" : "s"}` : ""; }
+
+  /** New pictures arrived: add them at the top and keep the scroll position and the rest of the list. */
+  async refresh() {
+    if (this.loading) { setTimeout(() => this.root.isConnected && this.refresh(), 500); return; }
+    const gen = this.gen;
+    try {
+      const r = await this.page(0, PAGE);
+      if (gen !== this.gen || this.loading) return;
+      const known = new Set(this.items.map((i) => i.id));
+      const added = r.items.filter((i) => !known.has(i.id));
+      if (added.length === r.items.length || !this.items.length) { await this.reload(); return; }
+      this.total = r.total;
+      this.showCount();
+      if (!added.length) return;
+      this.items.unshift(...added); this.offset += added.length;
+      const shown = this.lb ? this.lbIndex + added.length : null;
+      this.renderGrid();
+      if (shown !== null) this.lbIndex = shown;
+    } catch { /* the next change tries again */ }
+  }
+
+  /** Pictures were deleted, here or in Explorer. */
+  removed(ids) {
+    const gone = new Set(ids);
+    const open = this.lb ? this.items[this.lbIndex] : null;
+    const had = this.items.length;
+    this.items = this.items.filter((i) => !gone.has(i.id));
+    ids.forEach((id) => this.selected.delete(id));
+    const n = had - this.items.length;
+    if (!n) return;
+    this.offset = Math.max(0, this.offset - n); this.total = Math.max(0, this.total - n);
+    this.showCount(); this.renderToolbar(); this.renderGrid();
+    if (open && !gone.has(open.id)) this.lbIndex = this.items.indexOf(open);
+    else if (open) this.items.length ? this.openLightbox(Math.min(this.lbIndex, this.items.length - 1)) : this.closeLightbox();
+    if (this.items.length < PAGE) this.loadMore();
   }
 
   emptyEl() {
@@ -137,7 +191,7 @@ class GalleryView {
       { label: "Make a material", icon: "layers", run: () => materialFrom({ gallery: it.id }) },
       { label: "Show in folder", icon: "folder-open", run: () => reveal(it.id) },
       "-",
-      { label: "Delete", icon: "trash-2", run: async () => { await deleteImages([it.id]); } },
+      { label: "Delete", icon: "trash-2", run: async () => { const r = await deleteImages([it.id]); if (r) this.removed(r); } },
     ]);
   }
 
@@ -146,7 +200,7 @@ class GalleryView {
     if (!ids.length) return;
     try {
       if (action === "fav") { await setFavorite(ids, true); this.items.forEach((i) => { if (this.selected.has(i.id)) i.favorite = true; }); toast(`Favourited ${ids.length}`, "success"); }
-      else if (action === "delete") { const removed = await deleteImages(ids); if (removed) this.selected.clear(); }
+      else if (action === "delete") { const removed = await deleteImages(ids); if (removed) this.removed(removed); }
       else if (action === "unboard") { await api.post(`/api/gallery/boards/${this.filter.board}`, { remove: ids }); this.selected.clear(); this.reload(); await this.loadBoards(); }
       else if (action === "board") {
         return menu(anchor, [...this.boards.map((b) => ({ label: b.name, icon: "folder", run: async () => {
@@ -187,8 +241,8 @@ class GalleryView {
     const img = h("img", { src: fileUrl(it.id), alt: it.prompt || it.name });
     this.lb = h("div", { class: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Image viewer" },
       h("div", { class: "lb-stage", onclick: (e) => { if (e.target === e.currentTarget) this.closeLightbox(); } }, img,
-        index > 0 ? iconBtn("chevron-left", "Previous", () => this.openLightbox(index - 1), "lb-nav prev") : null,
-        index < this.items.length - 1 ? iconBtn("chevron-right", "Next", () => this.openLightbox(index + 1), "lb-nav next") : null),
+        index > 0 ? iconBtn("chevron-left", "Previous", () => this.openLightbox(this.lbIndex - 1), "lb-nav prev") : null,
+        index < this.items.length - 1 ? iconBtn("chevron-right", "Next", () => this.openLightbox(this.lbIndex + 1), "lb-nav next") : null),
       side);
     append(document.body, this.lb);
     if (index >= this.items.length - 6) this.loadMore();
@@ -228,7 +282,7 @@ class GalleryView {
         btn("Make a material", () => { close(); materialFrom({ gallery: it.id }); }, { cls: "small", ico: "layers" }),
         iconBtn("download", "Download", () => { const a = h("a", { href: fileUrl(it.id) + "&download=1", download: d.name }); append(document.body, a); a.click(); a.remove(); }),
         iconBtn("folder-open", "Show in folder", () => reveal(it.id)),
-        iconBtn("trash-2", "Delete", async () => { const r = await deleteImages([it.id]); if (r) { const i = this.lbIndex; this.items.splice(i, 1); this.renderGrid(); this.items.length ? this.openLightbox(Math.min(i, this.items.length - 1)) : close(); } })),
+        iconBtn("trash-2", "Delete", async () => { const r = await deleteImages([it.id]); if (r) this.removed(r); })),
       info.positive ? metaBlock("Prompt", info.positive) : null,
       info.negative ? metaBlock("Negative", info.negative) : null,
       h("dl", { class: "meta-grid" },

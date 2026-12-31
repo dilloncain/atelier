@@ -202,6 +202,7 @@ class App:
         self.hashes.start()
         self.downloads.start()
         self.gallery.start_indexer()
+        self.gallery.start_watcher()
         self.supervisor.detect()
         self.supervisor.start_watchdog()
         self.monitor.start()
@@ -258,7 +259,7 @@ class App:
         self.stopping.set()
         log.info("Shutting down")
         for step in (self.monitor.stop, self.downloads.stop, self.hashes.stop, self.hashes.flush,
-                     self.gallery.flush, self.thumbs.close, self.describer.close, self.updater.stop,
+                     self.gallery.stop, self.gallery.flush, self.thumbs.close, self.describer.close, self.updater.stop,
                      self.closewatch.stop, self.idleunload.stop, self.supervisor.shutdown):
             try:
                 step()
