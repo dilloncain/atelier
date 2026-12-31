@@ -201,7 +201,7 @@ The **3D** page turns one picture into a textured 3D model (`.glb`), using Comfy
 - Models are saved in `<ComfyUI>\output\atelier\3d\<date>\` and appear in the Gallery with a *3D* badge.
 - **What it doesn't do:** there is no skeleton and there are no blend shapes, and sides the picture doesn't show are guessed. It suits props and scenery; it doesn't make a ready VRChat avatar. Unity doesn't import `.glb` by itself: add a glTF importer such as Unity's glTFast package, or export an FBX from Blender.
 
-Measured on an RTX 5090 (32 GB) with one picture, ComfyUI 0.49.2. ComfyUI uses more memory when it has it, so these peaks aren't the minimum. Smaller cards, 8 GB ones included, are untested; start with *Light*.
+Measured on an RTX 5090 (32 GB) with one picture, ComfyUI 0.49.2: time, and peak graphics memory on top of what the desktop used. ComfyUI uses more memory when it has it, so these peaks aren't the minimum. With PyTorch held to 8 GB on the same card, *Light* with Pixal3D still finished (28 s, 7.6 GB). Real smaller cards, 8 GB ones included, are untested; start with *Light*.
 
 | Quality | Pixal3D | TRELLIS.2 |
 |---|---|---|

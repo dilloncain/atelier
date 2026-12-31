@@ -80,7 +80,7 @@ def run(page, env) -> None:
         page.locator("details.block", has_text="Compare grid").locator("input[type=checkbox]").first.uncheck()
 
         for route, sel in (("library", ".model-row"), ("library/loras", ".model-row"), ("library/_downloads", "h2"),
-                           ("library/_duplicates", "h2"), ("gallery", ".tile"), ("krita", ".check-row"),
+                           ("library/_duplicates", "h2"), ("gallery", ".tile"), ("model3d", ".dropzone"), ("krita", ".check-row"),
                            ("system", ".check-row"), ("settings", ".settings-section")):
             page.goto(env.base + "/#/" + route)
             page.wait_for_selector(sel, timeout=10000)

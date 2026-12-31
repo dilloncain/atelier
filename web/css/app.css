@@ -934,7 +934,7 @@ label.field.inline input[type=range] { width: 120px; }
 .glb-note { position: absolute; inset: 0; display: flex; gap: 8px; align-items: center; justify-content: center; padding: 60px 24px; text-align: center; pointer-events: none; }
 .glb-note svg { flex: none; color: var(--amber); }
 .glb-reset { background: rgba(20, 20, 22, .82); }
-.lb-stage .glb-stage { align-self: stretch; }
+.lb-stage .glb-stage { align-self: stretch; width: calc(100% - 56px); }
 .lb-stage .glb-canvas { height: 100%; min-height: 320px; }
 .lb-stage .mat-hint { max-width: 60%; }
 .badge-3d { position: absolute; left: 6px; bottom: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(12, 12, 14, .78); color: var(--gilt-hi); }
