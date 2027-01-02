@@ -1,6 +1,7 @@
 // Studio: characters, episodes of shots, takes, music and a timeline that exports the episode.
 import { h, icon, iconBtn, btn, clear, fmtBytes, fmtAgo, append } from "../dom.js";
 import { api, qs } from "../api.js";
+import { removeAtelierGroup } from "../atelier-models.js";
 import { store, on } from "../store.js";
 import { toast, errorToast, confirmDialog, dialog, picker, menu, withBusy } from "../ui.js";
 
@@ -117,7 +118,8 @@ class StudioView {
     const e = this.st.engines;
     return h("div", { class: "engine-list" }, Object.entries(e).map(([k, x]) => h("div", { class: "engine panel" },
       h("div", { class: "row", style: { justifyContent: "space-between" } }, h("strong", {}, x.label),
-        x.ready ? h("span", { class: "badge ok" }, icon("check"), "Ready")
+        x.ready ? h("div", { class: "row" }, h("span", { class: "badge ok" }, icon("check"), "Ready"),
+          iconBtn("trash-2", `Remove ${x.label}`, () => removeAtelierGroup(`studio:${k}`), "small"))
           : x.downloading.length ? h("span", { class: "badge" }, icon("loader-circle", "spin"), "Downloading")
             : btn(`Download ${fmtBytes(x.size)}`, (ev) => this.download(k, x, ev.currentTarget), { cls: "small", ico: "download" })),
       h("p", { class: "faint" }, x.blurb),

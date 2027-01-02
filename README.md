@@ -48,7 +48,7 @@ Double-click **`Atelier.bat`**. Atelier starts quietly in the background and ope
 
 - To put a shortcut on your desktop, go to **System → Desktop shortcut**.
 - By default, closing the window doesn't stop anything. Double-click the shortcut again to reopen it instantly.
-- To shut Atelier down, use **System → Quit Atelier** or run `Stop Atelier.bat`. ComfyUI keeps running unless you turn on **Settings → Stop ComfyUI when Atelier quits**. To have closing the window shut everything down, turn on **Settings → Quit when the window is closed**: about half a minute after the last Atelier window closes, Atelier stops, and so does the ComfyUI it started. It waits while something is generating or downloading, or while Krita is open.
+- To shut Atelier down, use **Quit Atelier** in the status menu at the top right (also on the System page) or run `Stop Atelier.bat`. ComfyUI keeps running unless you turn on **Settings → Stop ComfyUI when Atelier quits**. To have closing the window shut everything down, turn on **Settings → Quit when the window is closed**: about half a minute after the last Atelier window closes, Atelier stops, and so does the ComfyUI it started. It waits while something is generating or downloading, or while Krita is open.
 - `Atelier (console).bat` runs Atelier with its log visible in a console window. Use it if something goes wrong.
 
 Atelier lives at <http://127.0.0.1:8190>. It only listens on your own PC.
@@ -113,7 +113,7 @@ The **Video** page (with *Text to video* and *Image to video* tabs) makes short 
 - **Camera** chips add moves Wan follows well (push in, pan, orbit, tracking, handheld…) to the prompt; click again to take one out.
 - **Continue** makes the next clip: it opens Image to video with the last frame of the clip as the starting picture and the same settings, so you can chain clips into a longer scene. The picture button saves the frame on screen (or the last one) as a PNG, or sends it to Image to image or Image to video.
 - **Profiles** work here too, separately from Create's.
-- **Manage video models** shows which video files are on your PC and lets you delete them.
+- **Uninstall models** shows which video files are on your PC and removes the ones you choose.
 - Describe the subject, the motion and the camera in full sentences, or write a short idea and press **Improve**. For *Image to video*, drop a starting image or use **Image to video** on any Gallery picture.
 - Clips are saved in `<ComfyUI>\output\atelier\video\<date>\`.
 
@@ -235,7 +235,7 @@ Drop or paste a picture (or use **Image to prompt** on any Gallery image) and pr
 - Downloads resume after interruptions and are verified against their published SHA-256. Duplicates are caught before and after downloading.
 - **Use models from other apps** finds model folders from Automatic1111, Forge, Stability Matrix, SwarmUI, Fooocus or another ComfyUI and links them, without copying, through ComfyUI's `extra_model_paths.yaml` (so ComfyUI and Krita see them too).
 - Civitai versions in **Early Access** are marked; they need unlocking on Civitai before they can be downloaded.
-- **Atelier's downloads** lists the models Atelier fetched for its own features (video, Image to prompt, Krita support models), grouped by feature with their sizes, so you can tick and delete the ones you don't use. Files shared by two features say so.
+- **Atelier's downloads** lists the models Atelier fetched for its own features (video, Image to 3D, Studio, Materials, Image to prompt, Krita support models), grouped by feature with their sizes. **Remove** takes away a feature's files but keeps the ones another feature still needs; you can also tick single files. They go to the Recycle Bin.
 - **Duplicates** lists identical files, with *Delete this copy* buttons. Everything you delete goes to the Recycle Bin.
 
 ## Gallery

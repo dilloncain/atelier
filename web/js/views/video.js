@@ -153,8 +153,8 @@ class VideoView {
         Object.entries(this.st.models).filter(([, x]) => x.modes[this.mode]).map(([k, x]) => h("button", { type: "button", "aria-pressed": String(o.model === k),
           onclick: () => { o.model = k; o.size = 0; this.save(); this.renderLeft(); }, title: x.label, class: "model-choice" },
           h("span", {}, x.short || x.label), x.modes[this.mode].ready ? null : h("small", {}, "not set up")))),
-      h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, m.blurb, " ",
-        h("button", { class: "linklike", type: "button", onclick: () => openAtelierModels("video") }, "Manage video models")));
+      h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, m.blurb),
+      h("div", {}, btn("Uninstall models", () => openAtelierModels("video"), { cls: "small", ico: "trash-2", title: "See which of these model files are on this PC and remove the ones you don't need" })));
     append(this.left, modelSeg);
     if (o.model === "custom") append(this.left, this.customEl());
     if (!ms.ready || (ms.has_fast && !ms.fast_ready && o.fast && !this.five)) append(this.left, this.setupCard());

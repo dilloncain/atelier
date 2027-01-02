@@ -105,8 +105,8 @@ class Model3DView {
         h("div", { class: "seg model-seg", role: "group", "aria-label": "3D model" },
           Object.entries(st.models).map(([k, x]) => h("button", { type: "button", class: "model-choice", "aria-pressed": String(o.model === k), "aria-label": x.label,
             onclick: () => { o.model = k; this.save(); this.renderLeft(); } }, h("span", {}, x.label), x.ready ? null : h("small", {}, "not set up")))),
-        h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, this.m.blurb, " ",
-          h("button", { class: "linklike", type: "button", onclick: () => openAtelierModels("model3d") }, "Manage 3D models"))),
+        h("p", { class: "faint", style: { margin: 0, fontSize: "12.5px" } }, this.m.blurb),
+        h("div", {}, btn("Uninstall models", () => openAtelierModels("model3d"), { cls: "small", ico: "trash-2", title: "See which of these model files are on this PC and remove the ones you don't need" }))),
       st.support.ok === false ? h("div", { class: "setup-card", role: "alert" }, h("h3", { style: { margin: 0 } }, "Update ComfyUI first"),
         h("p", { class: "muted", style: { margin: 0, fontSize: "13px" } }, st.support.message)) : null,
       this.m.ready ? null : this.setupCard(), this.pictureEl(), this.settingsEl());

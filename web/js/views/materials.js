@@ -2,6 +2,7 @@
 // Unity (Built-in/VRChat, URP, HDRP), Blender, Unreal and glTF.
 import { h, icon, iconBtn, btn, clear, append, fmtBytes, fmtAgo } from "../dom.js";
 import { api, qs } from "../api.js";
+import { openAtelierModels } from "../atelier-models.js";
 import { store, on } from "../store.js";
 import { toast, errorToast, confirmDialog } from "../ui.js";
 import { MaterialViewer } from "../matview.js";
@@ -35,7 +36,7 @@ class MaterialsView {
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Materials"),
           h("p", {}, "PBR materials from one flat picture or a prompt: base colour, normal, height, roughness and AO with Comfy Tatami, ready for Unity, Blender, Unreal and glTF.")),
-        h("div", { class: "actions" }, this.folderBtn = btn("Materials folder", () => this.reveal(this.st?.folder), { cls: "small ghost", ico: "folder-open" }))),
+        h("div", { class: "actions" }, btn("Uninstall models", () => openAtelierModels("materials"), { cls: "small", ico: "trash-2" }), this.folderBtn = btn("Materials folder", () => this.reveal(this.st?.folder), { cls: "small ghost", ico: "folder-open" }))),
       h("div", { class: "describe-grid mat-grid" },
         this.left = h("section", { class: "panel panel-pad tex-left" }),
         this.right = h("section", { class: "tex-right" }))));

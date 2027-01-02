@@ -468,6 +468,8 @@ class ModelLibrary:
         entry = self.require(kind, name)
         files = [entry.path, *self.sidecars(entry.path)]
         removed = winutil.recycle(files, fallback_dir=trash_dir)
+        if entry.path.exists():
+            raise OSError(f"{entry.path.name} couldn't be removed. It may be in use.")
         self.hashes.forget(entry.path)
         self.invalidate()
         self.bus.publish("models_changed", {"kind": kind})

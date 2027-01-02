@@ -2,6 +2,7 @@
 // (a vision model run by ComfyUI) back out of a picture.
 import { h, icon, iconBtn, btn, clear, fmtBytes, append } from "../dom.js";
 import { api, qs } from "../api.js";
+import { openAtelierModels } from "../atelier-models.js";
 import { store, on } from "../store.js";
 import { toast, errorToast, confirmDialog } from "../ui.js";
 import { openInCreate, copyText, thumbUrl } from "../shared.js";
@@ -100,6 +101,7 @@ class DescribeView {
       st.vlm.models.length ? h("label", { class: "field" }, h("span", {}, "Model"),
         h("select", { onchange: (e) => { o.model = e.target.value; this.save(); } },
           st.vlm.models.map((m) => h("option", { value: m, selected: m === o.model }, m.replace(/\.safetensors$/, ""))))) : null,
+      st.vlm.models.length ? h("div", {}, btn("Uninstall models", () => openAtelierModels("describe"), { cls: "small", ico: "trash-2" })) : null,
       h("div", { class: "seg", role: "group", "aria-label": "Description style", style: { display: "flex" } },
         [["prompt", "Prompt"], ["detailed", "Detailed"], ["short", "Short"], ["custom", "Custom"]].map(([k, l]) => h("button", { type: "button", style: { flex: 1 },
           "aria-pressed": String(o.style === k), title: instr[k] || "Write your own instruction",

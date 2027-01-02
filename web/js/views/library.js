@@ -38,7 +38,7 @@ class LibraryView {
       h("div", { class: "page-head" },
         h("div", {}, h("h1", {}, "Library"), h("p", {}, "Every model ComfyUI can see, identified against Civitai by its exact file hash.")),
         h("div", { class: "actions" },
-          btn("Atelier's downloads", () => openAtelierModels(), { ico: "package", title: "The models Atelier downloaded for video and Image to prompt, to review or delete" }),
+          btn("Atelier's downloads", () => openAtelierModels(), { ico: "package", title: "The models Atelier downloaded for its features (video, 3D, Studio, Materials, Image to prompt), to review or remove" }),
           btn("Paste a link", () => this.pasteLink(), { ico: "link" }),
           btn("Find on Civitai", () => this.openSearch(), { cls: "primary", ico: "search" }))),
       h("div", { class: "split" }, this.side = h("nav", { class: "side-nav", "aria-label": "Model folders" }), this.main = h("div"))));

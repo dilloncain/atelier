@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { store, on, emit, connect } from "./store.js";
 import { toast, popover, closePopover, confirmDialog, errorToast } from "./ui.js";
 import { startNotifier } from "./notify.js";
-import { openInCreate } from "./shared.js";
+import { openInCreate, quitAtelier } from "./shared.js";
 
 const VIEWS = {
   create: () => import("./views/create.js"),
@@ -56,6 +56,7 @@ function statusLabel() {
 }
 
 function renderStatus() {
+  if (!$("#status-dot")) return;              // Atelier was closed from this page
   const [cls, text] = statusLabel();
   $("#status-dot").className = `dot ${cls}`;
   $("#status-text").textContent = text;
@@ -104,7 +105,9 @@ function openStatusMenu(anchor) {
     running ? menuBtn("square", "Stop ComfyUI", () => comfyAction("/api/comfy/stop")) : null,
     h("div", { class: "menu-sep" }),
     menuBtn("external-link", "Open ComfyUI's own editor", () => window.open(c.url || "http://127.0.0.1:8188", "_blank")),
-    menuBtn("activity", "System & logs", () => { location.hash = "#/system"; }));
+    menuBtn("activity", "System & logs", () => { location.hash = "#/system"; }),
+    store.connected ? h("div", { class: "menu-sep" }) : null,
+    store.connected ? menuBtn("power", "Quit Atelier", quitAtelier) : null);
   popover(anchor, content, { align: "end" });
 }
 

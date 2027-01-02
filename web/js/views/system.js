@@ -3,6 +3,7 @@ import { h, icon, btn, clear, fmtBytes, fmtDuration, append } from "../dom.js";
 import { api } from "../api.js";
 import { store, on } from "../store.js";
 import { toast, errorToast, confirmDialog } from "../ui.js";
+import { quitAtelier } from "../shared.js";
 
 export function mount(root) { const v = new SystemView(root); v.init(); return v; }
 
@@ -20,7 +21,7 @@ class SystemView {
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "System"), h("p", {}, "ComfyUI's process, a health check of your install, and the live log.")),
         h("div", { class: "actions" },
           btn("Desktop shortcut", () => api.post("/api/system/shortcut").then((r) => toast(r.message, "success")).catch(errorToast), { ico: "monitor" }),
-          btn("Quit Atelier", () => this.quit(), { cls: "ghost", ico: "power" }))),
+          btn("Quit Atelier", () => quitAtelier(), { cls: "ghost", ico: "power" }))),
       h("div", { class: "sys-grid" },
         h("div", { style: { display: "grid", gap: "20px", alignContent: "start" } },
           this.card,
@@ -117,13 +118,6 @@ class SystemView {
       if (!r.lines?.length) this.logEl.textContent = "No log yet. Start ComfyUI from Atelier to capture it here.";
       if (this.follow) this.logEl.scrollTop = this.logEl.scrollHeight;
     } catch { /* ignore */ }
-  }
-
-  async quit() {
-    const ok = await confirmDialog("Quit Atelier?", store.supervisor?.managed ? "ComfyUI keeps running unless you've chosen to stop it on exit in Settings. Open Atelier again from its shortcut." : "Open it again from its shortcut.", { confirm: "Quit" });
-    if (!ok) return;
-    await api.post("/api/system/quit").catch(() => {});
-    document.body.innerHTML = '<div class="empty" style="padding-top:20vh"><h2>Atelier has closed</h2><p>You can close this window.</p></div>';
   }
 }
 

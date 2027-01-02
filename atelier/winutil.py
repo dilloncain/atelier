@@ -147,6 +147,9 @@ def recycle(paths: Sequence[Path], fallback_dir: Path | None = None) -> list[Pat
             log.warning("Recycle Bin unavailable (%s); moving to %s instead", exc, fallback_dir)
     if fallback_dir is None:
         raise OSError("No recycle bin and no fallback folder configured")
+    if IS_WINDOWS:
+        for p in existing:
+            _check_movable(p)      # a move across drives copies first, which would leave a second copy of a locked file
     fallback_dir.mkdir(parents=True, exist_ok=True)
     moved = []
     for p in existing:
@@ -158,6 +161,14 @@ def recycle(paths: Sequence[Path], fallback_dir: Path | None = None) -> list[Pat
         shutil.move(str(p), str(target))
         moved.append(p)
     return moved
+
+
+def _check_movable(path: Path) -> None:
+    """Raise when another program holds ``path`` open. Renaming a file to its own name changes nothing."""
+    try:
+        os.rename(path, path)
+    except PermissionError as exc:
+        raise OSError(f"{path.name} is in use by another program") from exc
 
 
 def _shell_recycle(paths: Sequence[Path]) -> None:

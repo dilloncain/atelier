@@ -155,8 +155,17 @@ def register(r: Router, app: "App") -> None:
 
     @r.post("/api/models/atelier/delete")
     def atelier_delete(req: Request):
-        from ..models.recommended import delete_many
-        result = delete_many(app, req.json_object().get("items") or [])
+        """Body: ``groups`` (feature ids; files other features need are kept) or ``items`` (exact files).
+        With ``dry_run``, only says what removing those groups would delete."""
+        from ..models.recommended import RemoveError, delete_many, plan, remove_groups
+        body = req.json_object()
+        ids = [str(x) for x in body["groups"]] if isinstance(body.get("groups"), list) else None
+        if body.get("dry_run"):
+            return plan(app, ids or [])
+        try:
+            result = remove_groups(app, ids) if ids is not None else delete_many(app, body.get("items") or [])
+        except RemoveError as exc:
+            raise ApiError(409, str(exc), code="busy") from exc
         if result["errors"] and not result["removed"]:
             raise ApiError(400, "; ".join(result["errors"][:3]))
         return {"ok": True, **result}

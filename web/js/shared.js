@@ -27,6 +27,17 @@ export function openInCreate(patch) {
   else location.hash = "#/create";
 }
 
+/** Ask, then close Atelier itself. ComfyUI follows the "Stop ComfyUI when Atelier quits" setting. */
+export async function quitAtelier() {
+  const busy = [...store.downloads.values()].some((d) => ["queued", "downloading", "verifying"].includes(d.state));
+  const ok = await confirmDialog("Quit Atelier?", [
+    store.supervisor?.managed ? "ComfyUI keeps running unless you've chosen to stop it on exit in Settings." : store.comfy?.online ? "ComfyUI keeps running, because it was started outside Atelier." : "",
+    busy ? "Downloads that are running will stop." : "", "Open Atelier again from its shortcut."].filter(Boolean).join(" "), { confirm: "Quit" });
+  if (!ok) return;
+  try { await api.post("/api/system/quit"); } catch (e) { return errorToast(e); }
+  document.body.innerHTML = '<div class="empty" style="padding-top:20vh"><h2>Atelier has closed</h2><p>You can close this window.</p></div>';
+}
+
 export async function reuseSettings(id) {
   try {
     const d = await api.get(`/api/gallery/details?id=${encodeURIComponent(id)}`);

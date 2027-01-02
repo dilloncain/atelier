@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.14.0 — 2027-01-02
+
+From Sildar's requests: remove models you don't use, and quit from the status menu.
+
+### New
+- **Uninstall models**: a button on the Image to 3D, Video, Materials and Image to prompt pages, on each ready engine in the Studio, and under *Atelier's downloads* in the Library. It shows the files and their size before anything happens, and keeps files that another feature on your PC, or a Wan model of your own, still needs. Files go to the Recycle Bin; empty it to get the disk space back.
+- *Atelier's downloads* also lists the Studio's and Materials' models.
+- **Quit Atelier** in the ComfyUI status menu at the top right.
+
+### Fixed
+- Removing a model that ComfyUI still had loaded failed, and could leave a second full copy of it in `models\.trash`. Atelier now unloads the models first, and never copies a file that is in use. If you removed models before, look in `ComfyUI\models\.trash` for copies you can delete.
+
 ## 1.13.0 — 2026-12-31
 
 Pictures to 3D models, from Sildar's request.
